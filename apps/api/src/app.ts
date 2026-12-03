@@ -1,6 +1,7 @@
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
-import type { ApiFailure } from "@smartcampus/contracts";
+import { AuthorizationError } from "@smartcampus/auth";
+import { failure, type ApiFailure } from "@smartcampus/contracts";
 import { createLogger, type LogLevel } from "./lib/logger.js";
 import { createHealthRouter, type HealthRouterOptions } from "./routes/health.js";
 
@@ -47,6 +48,16 @@ export function createApp(options: AppOptions): Express {
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    // An authorization failure is an expected outcome, not a crash: the
+    // backend refuses the action instead of the UI hiding it (AGENTS.md §4).
+    if (err instanceof AuthorizationError) {
+      const body: ApiFailure = failure("FORBIDDEN", "You are not allowed to perform this action", {
+        capability: err.capability,
+      });
+      res.status(403).json(body);
+      return;
+    }
+
     // Only the error *type* is logged. The message can echo request content
     // (for example a malformed body), so it is deliberately not recorded.
     logger.error("unhandled request error", {

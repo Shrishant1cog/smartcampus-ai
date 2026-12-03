@@ -155,6 +155,10 @@ dump.sql
 pgdata/
 postgres-data/
 
+# Prisma generated client (rebuilt with `npm run db:generate`)
+packages/database/generated/
+.prisma/
+
 # -----------------------------------------------------------------------------
 # 7. Test and scanner artifacts
 # -----------------------------------------------------------------------------

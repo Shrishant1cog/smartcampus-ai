@@ -5,12 +5,13 @@
 SmartCampus AI serves one institution through three surfaces — **Web**, **Mobile**, and
 **WhatsApp** — all backed by a **single backend and a single database**.
 
-> ### Status: greenfield — Phase 1B complete (monorepo foundation)
+> ### Status: greenfield — Phase 1C complete (database + access control)
 >
-> The monorepo, shared tooling, and architecture decisions are in place. **No product
-> feature is implemented yet** — the services contain a health probe and nothing else.
-> Next up is **Phase 1C** (database, schema, RBAC policy, storage adapter, request
-> validation).
+> The monorepo, shared tooling, architecture decisions, **PostgreSQL schema with
+> migrations**, and the **server-side RBAC layer** are in place. **No product
+> feature is implemented yet** — the services contain a health probe and nothing
+> else. Next up is **Phase 2** (Google OAuth, sessions, role assignment) and
+> **Phase 3** (academic core).
 >
 > - Architecture and product rules → [`AGENTS.md`](./AGENTS.md)
 > - Phases, dependencies and status → [`docs/BUILD_PLAN.md`](./docs/BUILD_PLAN.md)
@@ -60,14 +61,15 @@ Full detail: [`AGENTS.md`](./AGENTS.md).
 
 ## Stack
 
-| Layer         | Technology                                        | Location        |
-| ------------- | ------------------------------------------------- | --------------- |
-| Web client    | Next.js 16 (App Router), React 19, TypeScript     | `apps/web`      |
-| Backend API   | Express 5, TypeScript (Node 24, ESM)              | `apps/api`      |
-| AI service    | Python 3.12+, FastAPI, Pydantic                   | `services/ai`   |
-| Mobile client | Flutter / Dart                                    | `apps/mobile`   |
-| Shared code   | TypeScript packages                               | `packages/*`    |
-| Tooling       | TypeScript 5.9, ESLint 10, Prettier 3, ruff, mypy | repository root |
+| Layer         | Technology                                        | Location            |
+| ------------- | ------------------------------------------------- | ------------------- |
+| Web client    | Next.js 16 (App Router), React 19, TypeScript     | `apps/web`          |
+| Backend API   | Express 5, TypeScript (Node 24, ESM)              | `apps/api`          |
+| AI service    | Python 3.12+, FastAPI, Pydantic                   | `services/ai`       |
+| Mobile client | Flutter / Dart                                    | `apps/mobile`       |
+| Database      | PostgreSQL 16+, Prisma 7 (ORM + migrations)       | `packages/database` |
+| Shared code   | TypeScript packages                               | `packages/*`        |
+| Tooling       | TypeScript 5.9, ESLint 10, Prettier 3, ruff, mypy | repository root     |
 
 Every choice is recorded with its rationale in [`docs/adr/`](./docs/adr/README.md).
 
@@ -84,7 +86,8 @@ smartcampus-ai/
 ├── packages/
 │   ├── contracts/      @smartcampus/contracts Shared API contract types
 │   ├── config/         @smartcampus/config   Validated environment configuration
-│   ├── auth/           @smartcampus/auth     Auth/authz types (policy not yet implemented)
+│   ├── auth/           @smartcampus/auth     Auth types + the permission policy (RBAC matrix)
+│   ├── database/       @smartcampus/database Prisma schema, migrations, seeds, scope-aware queries
 │   ├── storage/        @smartcampus/storage  Storage adapter seam (quarantine vs permanent)
 │   └── ingest/         @smartcampus/ingest   Validation / extraction / AI adapter seams
 ├── services/
@@ -111,7 +114,12 @@ smartcampus-ai/
 | Flutter                                          | 3.24+ (Dart >= 3.5)       | Mobile client — **not installed** |
 | [gitleaks](https://github.com/gitleaks/gitleaks) | 8.30+                     | Secret scanning                   |
 
-Database, storage backend, OCR engine, and AI provider are still open decisions — see
+**No PostgreSQL installation is needed.** The local server is provided by the
+repository itself: `prisma dev` for development, and a disposable real
+PostgreSQL for the database-backed tests. See
+[ADR-0010](./docs/adr/0010-postgresql-and-prisma.md).
+
+Storage backend, OCR engine, and AI provider are still open decisions — see
 [`docs/adr/README.md`](./docs/adr/README.md#open-decisions-no-adr-yet).
 
 ---
@@ -125,6 +133,30 @@ npm install          # installs and links all workspaces
 npm run build        # builds the TS solution, then the Next.js app
 npm run verify       # format:check + lint + typecheck + test
 ```
+
+### Database
+
+```bash
+npm run db:dev        # start the local PostgreSQL (Prisma's local server, port 51214)
+npm run db:migrate    # apply the migrations
+npm run db:seed       # roles + subject colour slots
+npm run db:seed:demo  # a demo institution with one user per role
+npm run db:dev:stop   # stop the local server
+```
+
+The connection string comes from `DATABASE_URL` (see [`.env.example`](./.env.example));
+without it the Prisma CLI falls back to the local server above.
+
+**Changing the schema:** edit `packages/database/prisma/schema.prisma`, then
+
+```bash
+npm run db:migration:new -- add_notes_index   # writes the SQL of the new migration
+npm run db:migrate                             # applies it
+```
+
+`prisma migrate dev` is deliberately not used: it needs a separate shadow
+database, and the local server keeps a single store for all database names
+([ADR-0010](./docs/adr/0010-postgresql-and-prisma.md)).
 
 ### AI service (Python)
 
@@ -169,8 +201,25 @@ Run from the repository root:
 | `npm run verify:ai`      | lint + typecheck + test for the Python service          |
 | `npm run clean`          | Removes build output                                    |
 
+### Database scripts
+
+| Script                     | What it does                                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `npm run db:dev`           | Starts the local PostgreSQL server (`prisma dev`)                                                    |
+| `npm run db:dev:stop`      | Stops it (the data is kept)                                                                          |
+| `npm run db:dev:rm`        | Stops it and removes its data                                                                        |
+| `npm run db:create`        | Creates the `smartcampus` database on a PostgreSQL server                                            |
+| `npm run db:recreate`      | Drops and recreates that database (development only)                                                 |
+| `npm run db:generate`      | Generates the Prisma client from the schema                                                          |
+| `npm run db:migrate`       | Applies every pending migration (`prisma migrate deploy`)                                            |
+| `npm run db:migration:new` | Creates a migration from the difference between the database and the schema (`-- add_notes_index`)   |
+| `npm run db:seed`          | Seeds the roles and the subject colour slots                                                         |
+| `npm run db:seed:demo`     | Seeds a demo institution with one user per role                                                      |
+| `npm run test:db`          | Runs the database-backed tests against a disposable, isolated database and throws it away afterwards |
+
 `npm run verify` covers the TypeScript stack. `npm run verify:ai` covers the Python
-service and requires its virtual environment to be active.
+service and requires its virtual environment to be active. `npm run test:db` needs no
+running database — it starts its own.
 
 ---
 

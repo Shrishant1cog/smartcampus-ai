@@ -9,24 +9,24 @@ sharing a single backend and a single database.
 Core capabilities: timetable and class scheduling, notes/resources library, academic events and
 calendar, role-scoped administration, and AI-assisted ingestion of uploaded documents.
 
-## 2. Current repository state (verified 2026-12-03, after Phase 1B)
+## 2. Current repository state (verified 2026-12-03, after Phase 1C)
 
 The monorepo foundation is in place. There is **still no product feature code**.
 
-| Area                                | State                                                                                                                                                                                                  |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Frontend                            | `apps/web` — Next.js 16 placeholder shell. No product screen.                                                                                                                                          |
-| Backend / API                       | `apps/api` — Express 5 skeleton with `GET /health` and the shared failure envelope. No product route.                                                                                                  |
-| AI service                          | `services/ai` — Python FastAPI skeleton with `GET /health`. No provider wired up, no analysis endpoint.                                                                                                |
-| Mobile client                       | `apps/mobile` — Flutter placeholder shell. Flutter SDK not installed; platform folders not generated.                                                                                                  |
-| Shared packages                     | `packages/{contracts,config,auth,storage,ingest}` — types and adapter seams only. No business logic.                                                                                                   |
-| Database / schema / migrations      | None — engine is still an open decision (D2).                                                                                                                                                          |
-| Dependencies / manifests / lockfile | npm workspaces + `package-lock.json`; `services/ai` has a `pyproject.toml`; `apps/mobile` has a `pubspec.yaml`.                                                                                        |
-| API surface                         | `GET /health` on the API and on the AI service, plus the shared `ApiResult` envelope in `packages/contracts`.                                                                                          |
-| Tests                               | 12 Node tests (config, auth, API) and 2 Python tests (AI service). Flutter tests written but not run.                                                                                                  |
-| CI, Docker, README, docs            | README, `docs/BUILD_PLAN.md`, `docs/adr/` (9 ADRs), and a CI **secret-scan** workflow present. No application CI, no Docker.                                                                           |
-| Source control                      | Git on `main`, with a local pre-commit secret-scan hook.                                                                                                                                               |
-| Credential file                     | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a plaintext Google OAuth secret present on disk, **git-ignored and untracked** since Phase 1A. Rotation and deletion are outstanding. |
+| Area                                | State                                                                                                                                                                                                       |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend                            | `apps/web` — Next.js 16 placeholder shell. No product screen.                                                                                                                                               |
+| Backend / API                       | `apps/api` — Express 5 skeleton with `GET /health`, the shared failure envelope, the `requireCapability` authorization middleware, and scoped accessors for notes, events, and timetable. No product route. |
+| AI service                          | `services/ai` — Python FastAPI skeleton with `GET /health`. No provider wired up, no analysis endpoint.                                                                                                     |
+| Mobile client                       | `apps/mobile` — Flutter placeholder shell. Flutter SDK not installed; platform folders not generated.                                                                                                       |
+| Shared packages                     | `packages/{contracts,config,auth,storage,ingest,database}` — contracts, config, the RBAC policy, adapter seams, and the Prisma data layer. No domain services yet.                                          |
+| Database / schema / migrations      | PostgreSQL + Prisma 7.10.1 (`packages/database`): full relational schema, one applied migration, role/colour-slot seeds, and a demo seed. ADR-0010.                                                         |
+| Dependencies / manifests / lockfile | npm workspaces + `package-lock.json`; `services/ai` has a `pyproject.toml`; `apps/mobile` has a `pubspec.yaml`.                                                                                             |
+| API surface                         | `GET /health` on the API and on the AI service, plus the shared `ApiResult` envelope in `packages/contracts`.                                                                                               |
+| Tests                               | 56 Node tests (config, auth, API, RBAC policy, scope translation) + 19 database-backed tests against a real PostgreSQL, and 2 Python tests (AI service). Flutter tests written but not run.                 |
+| CI, Docker, README, docs            | README, `docs/BUILD_PLAN.md`, `docs/adr/` (11 ADRs), and a CI **secret-scan** workflow present. No application CI, no Docker.                                                                               |
+| Source control                      | Git on `main`, with a local pre-commit secret-scan hook.                                                                                                                                                    |
+| Credential file                     | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a plaintext Google OAuth secret present on disk, **git-ignored and untracked** since Phase 1A. Rotation and deletion are outstanding.      |
 
 Rules for agents working in this repo today:
 
@@ -41,6 +41,12 @@ Rules for agents working in this repo today:
   always redacted. If a secret reaches a commit, rotate it — removing it from the working tree is
   not enough, because git history preserves it.
 - Do not introduce a second backend, second database, or client-side copy of domain rules.
+- **Do not change the Prisma schema without a migration.** `packages/database/prisma/schema.prisma`
+  is the source of truth; every change needs a migration in `packages/database/prisma/migrations/`.
+- **Do not hand-edit an applied migration.** Add a new one instead.
+- **Never query the database without a scope.** Every read goes through the scoped accessors in
+  `apps/api/src/services/`; the policy in `packages/auth` decides the scope. A new query without a
+  scope leaks another branch, class, or role.
 
 ## 3. Target architecture
 
@@ -80,7 +86,8 @@ apps/
 packages/
   contracts/    Shared API contract types (ApiResult envelope, HealthPayload)
   config/       Validated environment configuration (zod)
-  auth/         Auth/authz types and scope model (policy lands in Phase 1C)
+  auth/         Auth types + THE permission policy (capability × scope strategy matrix)
+  database/     PostgreSQL + Prisma 7 — schema, migrations, seeds, scope-aware queries
   storage/      Storage adapter seam — quarantine vs. permanent
   ingest/       Validation / extraction / AI adapter seams
 services/
@@ -91,6 +98,23 @@ docs/
 
 The WhatsApp channel (Phase 8) is an adapter over `apps/api` — it calls the same
 services and never re-implements a rule.
+
+### 3.0 The database and the access-control layer (Phase 1C)
+
+- **The database is PostgreSQL**, reached through Prisma 7.10.1 in
+  `packages/database` (ADR-0010). `packages/database/prisma/schema.prisma` is the
+  source of truth; migrations live in `packages/database/prisma/migrations/`.
+- **Permissions are decided in `packages/auth`** (ADR-0011): a capability matrix
+  (16 capabilities) × scope strategies (11), with the scope of a caller resolved
+  from the database on every request. `packages/database/src/scope-where.ts`
+  turns that scope into the `where` clause of a query.
+- **The API is the enforcement point.** `requireCapability` answers 401/403 and
+  fails closed; the scoped accessors in `apps/api/src/services/` apply the scope
+  inside the query. Hiding a control in the UI is never access control.
+- **Local database:** `npm run db:dev` starts a local PostgreSQL for development,
+  `npm run db:migrate` applies the migrations, `npm run db:seed:demo` fills the
+  database with a demo institution. `npm run test:db` runs the database-backed
+  tests against a disposable, isolated database and throws it away afterwards.
 
 ### 3.1 Non-negotiable architecture rules
 

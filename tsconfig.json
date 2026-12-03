@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "display": "SmartCampus AI — TypeScript solution (build order: contracts -> config -> auth/storage/ingest -> api)",
+  "display": "SmartCampus AI — TypeScript solution (build order: contracts -> config -> auth/storage/ingest -> database -> api)",
   "files": [],
   "references": [
     { "path": "packages/contracts" },
@@ -8,6 +8,7 @@
     { "path": "packages/auth" },
     { "path": "packages/storage" },
     { "path": "packages/ingest" },
+    { "path": "packages/database" },
     { "path": "apps/api" }
   ]
 }

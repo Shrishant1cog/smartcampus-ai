@@ -1,0 +1,504 @@
+// =============================================================================
+// SmartCampus AI — relational schema (PostgreSQL)
+//
+// Rules encoded here (AGENTS.md):
+//   - one database, one schema; every surface reads through the backend;
+//   - branch/college isolation is expressed by the foreign keys themselves,
+//     so a record can never point at a branch of another college;
+//   - HOD branch grants live in `hod_branches` (a HOD is authorized for the
+//     branches listed there and nowhere else);
+//   - teacher access lives in `teacher_assignments` (teacher + subject +
+//     section + semester);
+//   - student access lives in `enrollments` (student + section);
+//   - a subject owns a stable colour slot, so the same subject renders in the
+//     same colour on every surface (AGENTS.md §8);
+//   - events carry an explicit expiry boundary; expired events stay in the
+//     database and are filtered out of normal queries by the backend
+//     (AGENTS.md §7);
+//   - a file stays in quarantine until it is accepted: `permanent_key` may
+//     only be set on an accepted file (AGENTS.md §5).
+//
+// Table and column names are snake_case (`@@map` / `@map`); Prisma model
+// names stay PascalCase so the TypeScript API reads naturally.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+
+  runtime                = "nodejs"
+  moduleFormat           = "esm"
+  // The generated client is TypeScript source that this package compiles with
+  // the rest of the monorepo. `importFileExtension = "js"` keeps the emitted
+  // specifiers valid for `moduleResolution: NodeNext`.
+  generatedFileExtension = "ts"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+/// The four roles defined in AGENTS.md §4.
+enum RoleName {
+  admin
+  hod
+  teacher
+  student
+}
+
+enum EnrollmentStatus {
+  active
+  completed
+  withdrawn
+}
+
+/// File lifecycle. `quarantined` is the only state an upload may start in.
+enum FileStatus {
+  quarantined
+  processing
+  accepted
+  rejected
+}
+
+enum EventType {
+  academic
+  assignment
+  exam
+  holiday
+  announcement
+}
+
+enum AuditAction {
+  create
+  update
+  delete
+  login
+  logout
+  authorize
+  ingest
+  promote
+  reject
+}
+
+// -----------------------------------------------------------------------------
+// Institution hierarchy: university -> college -> branch
+// -----------------------------------------------------------------------------
+
+model University {
+  id        String    @id @default(uuid())
+  name      String
+  code      String    @unique
+  colleges  College[]
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  @@map("universities")
+}
+
+model College {
+  id           String     @id @default(uuid())
+  universityId String     @map("university_id")
+  university   University @relation(fields: [universityId], references: [id], onDelete: Cascade)
+  name         String
+  code         String     @unique
+  branches     Branch[]
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  @@index([universityId])
+  @@map("colleges")
+}
+
+/// An academic branch (e.g. "Computer Science"). The unit of branch scoping.
+model Branch {
+  id               String           @id @default(uuid())
+  collegeId        String           @map("college_id")
+  college          College          @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  name             String
+  code             String           @unique
+  /// Branches this HOD is authorized to manage.
+  hodGrants        HodBranch[]
+  semesters        Semester[]
+  subjects         Subject[]
+  sections         Section[]
+  notes            Note[]
+  events           Event[]
+  timetableEntries TimetableEntry[]
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  @@index([collegeId])
+  @@map("branches")
+}
+
+// -----------------------------------------------------------------------------
+// Identity
+// -----------------------------------------------------------------------------
+
+model Role {
+  id          String   @id @default(uuid())
+  name        RoleName @unique
+  description String
+  users       User[]
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("roles")
+}
+
+model User {
+  id       String  @id @default(uuid())
+  email    String  @unique
+  name     String
+  photoUrl String? @map("photo_url")
+  /// Google subject id. Populated when the account is linked to Google OAuth.
+  googleId String? @unique @map("google_id")
+  roleId   String  @map("role_id")
+  role     Role    @relation(fields: [roleId], references: [id])
+  isActive Boolean @default(true) @map("is_active")
+
+  /// Branch grants for a HOD. Empty for every other role.
+  hodBranches HodBranch[]
+  /// Class enrollments for a student.
+  enrollments Enrollment[]
+  /// Teaching assignments for a teacher.
+  teaching    TeacherAssignment[]
+
+  notes            Note[]            @relation("NoteAuthor")
+  uploads          File[]            @relation("FileUploader")
+  events           Event[]           @relation("EventCreator")
+  timetableEntries TimetableEntry[]  @relation("TimetableTeacher")
+  auditLogs        AuditLog[]        @relation("AuditActor")
+  whatsappSessions WhatsAppSession[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([roleId])
+  @@map("users")
+}
+
+/// Explicit authorization: a HOD may manage exactly the branches listed here.
+model HodBranch {
+  userId    String   @map("user_id")
+  branchId  String   @map("branch_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  grantedAt DateTime @default(now()) @map("granted_at")
+
+  @@id([userId, branchId])
+  @@index([branchId])
+  @@map("hod_branches")
+}
+
+// -----------------------------------------------------------------------------
+// Academic structure
+// -----------------------------------------------------------------------------
+
+model Semester {
+  id           String   @id @default(uuid())
+  branchId     String   @map("branch_id")
+  branch       Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name         String
+  code         String
+  academicYear String   @map("academic_year")
+  startsAt     DateTime @map("starts_at")
+  endsAt       DateTime @map("ends_at")
+  isActive     Boolean  @default(true) @map("is_active")
+
+  sections         Section[]
+  subjects         Subject[]
+  assignments      TeacherAssignment[]
+  timetableEntries TimetableEntry[]
+  notes            Note[]
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
+
+  @@unique([branchId, code])
+  @@index([branchId])
+  @@map("semesters")
+}
+
+/// Stable colour slot. The slot (not the subject) owns the colour so the same
+/// subject always renders in the same colour across web, mobile, and
+/// WhatsApp (AGENTS.md §8).
+model SubjectColorSlot {
+  id        String    @id @default(uuid())
+  slot      Int       @unique
+  name      String    @unique
+  hexColor  String    @map("hex_color")
+  subjects  Subject[]
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@map("subject_color_slots")
+}
+
+model Subject {
+  id          String           @id @default(uuid())
+  branchId    String           @map("branch_id")
+  branch      Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  semesterId  String?          @map("semester_id")
+  semester    Semester?        @relation(fields: [semesterId], references: [id], onDelete: SetNull)
+  colorSlotId String           @map("color_slot_id")
+  colorSlot   SubjectColorSlot @relation(fields: [colorSlotId], references: [id])
+  code        String
+  name        String
+
+  sectionLinks     SectionSubject[]
+  assignments      TeacherAssignment[]
+  notes            Note[]
+  events           Event[]
+  timetableEntries TimetableEntry[]
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
+
+  @@unique([branchId, code])
+  @@index([semesterId])
+  @@index([colorSlotId])
+  @@map("subjects")
+}
+
+/// A class (e.g. "CSE-3A") inside a semester of a branch.
+model Section {
+  id         String   @id @default(uuid())
+  branchId   String   @map("branch_id")
+  branch     Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  semesterId String   @map("semester_id")
+  semester   Semester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  name       String
+  code       String?
+  capacity   Int?
+
+  enrollments      Enrollment[]
+  subjectLinks     SectionSubject[]
+  assignments      TeacherAssignment[]
+  timetableEntries TimetableEntry[]
+  notes            Note[]
+  events           Event[]
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
+
+  @@unique([semesterId, name])
+  @@index([branchId])
+  @@map("sections")
+}
+
+/// Which subjects a section offers. This is how a student's reachable
+/// subjects are derived from their enrollments.
+model SectionSubject {
+  sectionId String  @map("section_id")
+  subjectId String  @map("subject_id")
+  section   Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  subject   Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@id([sectionId, subjectId])
+  @@index([subjectId])
+  @@map("section_subjects")
+}
+
+/// A student enrolled in a class.
+model Enrollment {
+  id         String           @id @default(uuid())
+  studentId  String           @map("student_id")
+  student    User             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  sectionId  String           @map("section_id")
+  section    Section          @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  status     EnrollmentStatus @default(active)
+  enrolledAt DateTime         @default(now()) @map("enrolled_at")
+
+  @@unique([studentId, sectionId])
+  @@index([sectionId])
+  @@map("enrollments")
+}
+
+/// A teacher assigned to a subject in a section for a semester. This is the
+/// only source of a teacher's subject/section/semester scope.
+model TeacherAssignment {
+  id         String   @id @default(uuid())
+  teacherId  String   @map("teacher_id")
+  teacher    User     @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  subjectId  String   @map("subject_id")
+  subject    Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  sectionId  String   @map("section_id")
+  section    Section  @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  semesterId String   @map("semester_id")
+  semester   Semester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@unique([teacherId, subjectId, sectionId])
+  @@index([teacherId])
+  @@index([subjectId])
+  @@index([semesterId])
+  @@map("teacher_assignments")
+}
+
+/// One timetable cell. `room` is stored for administration, but timetable
+/// cells render the subject name only — no room numbers (AGENTS.md §8).
+model TimetableEntry {
+  id         String   @id @default(uuid())
+  /// The branch the cell belongs to. A timetable cell always lives in the
+  /// branch of its section; carrying the branch keeps every scoped resource
+  /// filterable the same way (AGENTS.md §4).
+  branchId   String   @map("branch_id")
+  branch     Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  sectionId  String   @map("section_id")
+  section    Section  @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  subjectId  String   @map("subject_id")
+  subject    Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  teacherId  String?  @map("teacher_id")
+  teacher    User?    @relation("TimetableTeacher", fields: [teacherId], references: [id], onDelete: SetNull)
+  semesterId String   @map("semester_id")
+  semester   Semester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  /// ISO day of week, 1 = Monday .. 7 = Sunday.
+  dayOfWeek  Int      @map("day_of_week")
+  /// Time of day, stored as a UTC timestamp (the date part is unused).
+  startsAt   DateTime @map("starts_at")
+  endsAt     DateTime @map("ends_at")
+  room       String?
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([sectionId, dayOfWeek])
+  @@index([teacherId])
+  @@index([semesterId])
+  @@index([branchId])
+  @@map("timetable_entries")
+}
+
+// -----------------------------------------------------------------------------
+// Resources
+// -----------------------------------------------------------------------------
+
+model Note {
+  id          String    @id @default(uuid())
+  title       String
+  description String?
+  branchId    String    @map("branch_id")
+  branch      Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  subjectId   String?   @map("subject_id")
+  subject     Subject?  @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  sectionId   String?   @map("section_id")
+  section     Section?  @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  semesterId  String?   @map("semester_id")
+  semester    Semester? @relation(fields: [semesterId], references: [id], onDelete: SetNull)
+  authorId    String    @map("author_id")
+  author      User      @relation("NoteAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  files       File[]
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([branchId])
+  @@index([subjectId])
+  @@index([sectionId])
+  @@index([authorId])
+  @@map("notes")
+}
+
+/// An uploaded file. `status` starts at `quarantined`; `permanent_key` is
+/// only set once the file passed technical validation and AI acceptance.
+model File {
+  id              String        @id @default(uuid())
+  noteId          String?       @map("note_id")
+  note            Note?         @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  uploadedById    String        @map("uploaded_by_id")
+  uploadedBy      User          @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  originalName    String        @map("original_name")
+  mimeType        String        @map("mime_type")
+  sizeBytes       Int           @map("size_bytes")
+  quarantineKey   String?       @map("quarantine_key")
+  permanentKey    String?       @map("permanent_key")
+  status          FileStatus    @default(quarantined)
+  rejectionReason String?       @map("rejection_reason")
+  aiResult        FileAiResult?
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@index([noteId])
+  @@index([uploadedById])
+  @@map("files")
+}
+
+/// Audit record of the AI analysis of a file: raw output, model, prompt
+/// version, and confidence are retained for audit (AGENTS.md §6).
+model FileAiResult {
+  id             String   @id @default(uuid())
+  fileId         String   @unique @map("file_id")
+  file           File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  classification String?
+  subjectId      String?  @map("subject_id")
+  model          String
+  promptVersion  String   @map("prompt_version")
+  confidence     Float?
+  rawOutput      Json     @map("raw_output")
+  extractedData  Json?    @map("extracted_data")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("file_ai_results")
+}
+
+/// An academic event. `expiresAt` is the backend-owned expiry boundary:
+/// expired events remain in the database but leave normal dashboards.
+model Event {
+  id          String    @id @default(uuid())
+  title       String
+  description String?
+  type        EventType @default(academic)
+  branchId    String    @map("branch_id")
+  branch      Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  subjectId   String?   @map("subject_id")
+  subject     Subject?  @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  sectionId   String?   @map("section_id")
+  section     Section?  @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  startsAt    DateTime  @map("starts_at")
+  endsAt      DateTime? @map("ends_at")
+  expiresAt   DateTime? @map("expires_at")
+  createdById String    @map("created_by_id")
+  createdBy   User      @relation("EventCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([branchId, startsAt])
+  @@index([expiresAt])
+  @@index([subjectId])
+  @@index([sectionId])
+  @@map("events")
+}
+
+/// Append-only audit trail of privileged actions.
+model AuditLog {
+  id         String      @id @default(uuid())
+  actorId    String?     @map("actor_id")
+  actor      User?       @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action     AuditAction
+  entityType String      @map("entity_type")
+  entityId   String?     @map("entity_id")
+  metadata   Json?
+  ipAddress  String?     @map("ip_address")
+  createdAt  DateTime    @default(now()) @map("created_at")
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// Conversation state for the WhatsApp channel (Phase 8). The channel is an
+/// adapter over the API; it never owns rules of its own.
+model WhatsAppSession {
+  id            String    @id @default(uuid())
+  userId        String?   @map("user_id")
+  user          User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  phoneNumber   String    @unique @map("phone_number")
+  state         String    @default("NEW")
+  lastMessageAt DateTime? @map("last_message_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@map("whatsapp_sessions")
+}

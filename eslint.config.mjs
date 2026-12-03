@@ -21,6 +21,7 @@ export default tseslint.config(
       "**/.venv/**",
       "**/__pycache__/**",
       "**/*.d.ts",
+      "packages/database/generated/**",
       "gitleaks-report.*",
       "*.sarif",
     ],

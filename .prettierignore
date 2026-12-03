@@ -6,6 +6,9 @@ out
 coverage
 *.tsbuildinfo
 
+# Prisma generated client
+packages/database/generated
+
 # Dependencies
 node_modules
 
