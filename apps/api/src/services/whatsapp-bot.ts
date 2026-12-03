@@ -132,9 +132,10 @@ export function parseNaturalLanguageIntent(rawText: string): ParsedWhatsAppInten
       message: explicitNotify[2]!.trim(),
     };
   }
-  const nlNotify = /^(?:tell|inform|remind|message)\s+(?:student\s+)?([A-Za-z0-9.\- ]{2,40}?)\s+(?:to|that|about)\s+(.+)$/i.exec(
-    text,
-  );
+  const nlNotify =
+    /^(?:tell|inform|remind|message)\s+(?:student\s+)?([A-Za-z0-9.\- ]{2,40}?)\s+(?:to|that|about)\s+(.+)$/i.exec(
+      text,
+    );
   if (nlNotify && !/\b(semester|sem|all\s+students)\b/i.test(nlNotify[1]!)) {
     return {
       kind: "notify_student",
@@ -152,9 +153,10 @@ export function parseNaturalLanguageIntent(rawText: string): ParsedWhatsAppInten
       message: explicitAnnounce[2]!.trim(),
     };
   }
-  const nlAnnounce = /^(?:announce\s+to|inform\s+all|tell)\s+(?:semester|sem)\s+([A-Za-z0-9\-_]+)(?:\s+students)?(?:\s+(?:that|:))?\s+(.+)$/i.exec(
-    text,
-  );
+  const nlAnnounce =
+    /^(?:announce\s+to|inform\s+all|tell)\s+(?:semester|sem)\s+([A-Za-z0-9\-_]+)(?:\s+students)?(?:\s+(?:that|:))?\s+(.+)$/i.exec(
+      text,
+    );
   if (nlAnnounce) {
     return {
       kind: "announce_semester",
@@ -164,15 +166,14 @@ export function parseNaturalLanguageIntent(rawText: string): ParsedWhatsAppInten
   }
 
   // Natural-language event scheduling: "Schedule hackathon Winter Jam on 2026-12-20"
-  const eventMatch = /^(?:schedule|create|add)\s+(hackathon|workshop|seminar|exam|event)\s+(.+?)\s+on\s+(\d{4}-\d{2}-\d{2})(?:\s+at\s+(\d{1,2}:\d{2}))?/i.exec(
-    text,
-  );
+  const eventMatch =
+    /^(?:schedule|create|add)\s+(hackathon|workshop|seminar|exam|event)\s+(.+?)\s+on\s+(\d{4}-\d{2}-\d{2})(?:\s+at\s+(\d{1,2}:\d{2}))?/i.exec(
+      text,
+    );
   if (eventMatch) {
     const rawKind = eventMatch[1]!.toLowerCase();
     const eventType =
-      rawKind === "event"
-        ? "academic"
-        : (rawKind as "hackathon" | "workshop" | "seminar" | "exam");
+      rawKind === "event" ? "academic" : (rawKind as "hackathon" | "workshop" | "seminar" | "exam");
     const timePart = eventMatch[4] ? `${eventMatch[4].padStart(5, "0")}:00.000Z` : "09:00:00.000Z";
     return {
       kind: "schedule_event",
@@ -294,10 +295,10 @@ export async function handleIncomingWhatsAppMessage(
   }
 
   const text = (incoming.text ?? "").trim();
-  const lower = text.toLowerCase();
+  const intent = parseNaturalLanguageIntent(text);
 
-  // 2. /timetable command (subject names only — never room numbers)
-  if (lower === "/timetable" || lower === "timetable") {
+  // 2. Timetable query (subject names only — never room numbers)
+  if (intent.kind === "timetable") {
     const entries = await listVisibleTimetable(prisma, principal);
     const { currentClass, nextClass } = resolveCurrentAndNextClass(entries, now);
     const lines: string[] = [];
@@ -323,8 +324,8 @@ export async function handleIncomingWhatsAppMessage(
     return { handled: true, verified: true, replyText, action: "timetable" };
   }
 
-  // 3. /events command (non-expired active events only)
-  if (lower === "/events" || lower === "events") {
+  // 3. Events query (non-expired active events only)
+  if (intent.kind === "events") {
     const events = await listVisibleEvents(prisma, principal, { limit: 5, now });
     const replyText =
       events.length === 0
@@ -336,15 +337,13 @@ export async function handleIncomingWhatsAppMessage(
     return { handled: true, verified: true, replyText, action: "events" };
   }
 
-  // 4. Teacher / HOD / Admin named-student instruction:
-  //    "Notify student <query>: <message>"
-  const notifyMatch = /^notify\s+student\s+([^:]+):\s*(.+)$/i.exec(text);
+  // 4. Teacher / HOD / Admin named-student instruction (explicit or natural language)
   if (
-    notifyMatch &&
+    intent.kind === "notify_student" &&
     (principal.role === "teacher" || principal.role === "hod" || principal.role === "admin")
   ) {
-    const query = notifyMatch[1]!.trim();
-    const message = notifyMatch[2]!.trim();
+    const query = intent.query;
+    const message = intent.message;
     const allowedBranchIds = principal.role === "admin" ? undefined : principal.branchIds;
 
     const matches = await prisma.user.findMany({
@@ -394,15 +393,13 @@ export async function handleIncomingWhatsAppMessage(
     return { handled: true, verified: true, replyText, action: "student_notified" };
   }
 
-  // 5. Teacher / HOD / Admin semester announcement:
-  //    "Announce semester <codeOrName>: <message>"
-  const announceMatch = /^announce\s+semester\s+([^:]+):\s*(.+)$/i.exec(text);
+  // 5. Teacher / HOD / Admin semester announcement (explicit or natural language)
   if (
-    announceMatch &&
+    intent.kind === "announce_semester" &&
     (principal.role === "teacher" || principal.role === "hod" || principal.role === "admin")
   ) {
-    const semQuery = announceMatch[1]!.trim();
-    const message = announceMatch[2]!.trim();
+    const semQuery = intent.semesterQuery;
+    const message = intent.message;
     const semester = await prisma.semester.findFirst({
       where: {
         OR: [
@@ -435,8 +432,41 @@ export async function handleIncomingWhatsAppMessage(
     return { handled: true, verified: true, replyText, action: "semester_notified" };
   }
 
+  // 6. Natural-language event creation for faculty/HOD/Admin
+  if (
+    intent.kind === "schedule_event" &&
+    (principal.role === "teacher" || principal.role === "hod" || principal.role === "admin")
+  ) {
+    const branchId = principal.branchIds[0];
+    if (!branchId) {
+      const replyText = "No branch scope found on your account to schedule an event.";
+      await outbound.sendText(phoneE164, replyText);
+      return { handled: true, verified: true, replyText, action: "help" };
+    }
+    const startsAt = new Date(intent.dateIso);
+    const created = await prisma.event.create({
+      data: {
+        title: intent.title,
+        type: intent.eventType,
+        status: principal.role === "teacher" ? "pending_approval" : "published",
+        branchId,
+        startsAt,
+        createdById: principal.userId,
+        approvedById: principal.role === "teacher" ? null : principal.userId,
+        approvedAt: principal.role === "teacher" ? null : now,
+      },
+      select: { id: true, title: true, status: true },
+    });
+    const replyText =
+      created.status === "published"
+        ? `Published event "${created.title}" for ${intent.dateIso.slice(0, 10)}.`
+        : `Created event "${created.title}" (pending HOD approval).`;
+    await outbound.sendText(phoneE164, replyText);
+    return { handled: true, verified: true, replyText, action: "event_created" };
+  }
+
   const replyText =
-    "SmartCampus AI WhatsApp Bot commands: /timetable, /events, send a PDF/DOCX/image to upload notes, or (faculty) 'Notify student <name/roll>: <message>' / 'Announce semester <code>: <message>'.";
+    "SmartCampus AI WhatsApp Bot: ask for your timetable or upcoming events, send a PDF/DOCX/image to upload notes, or (faculty) 'Tell <student> to <msg>', 'Inform semester <code> that <msg>', or 'Schedule hackathon <title> on YYYY-MM-DD'.";
   await outbound.sendText(phoneE164, replyText);
   return { handled: true, verified: true, replyText, action: "help" };
 }

@@ -35,6 +35,19 @@ const metaWebhookPayloadSchema = z.object({
                       from: z.string().min(6),
                       type: z.string().optional(),
                       text: z.object({ body: z.string() }).optional(),
+                      document: z
+                        .object({
+                          id: z.string().min(1),
+                          filename: z.string().optional(),
+                          mime_type: z.string().optional(),
+                        })
+                        .optional(),
+                      image: z
+                        .object({
+                          id: z.string().min(1),
+                          mime_type: z.string().optional(),
+                        })
+                        .optional(),
                     }),
                   )
                   .optional(),
@@ -92,6 +105,24 @@ export function createWhatsAppWebhookRouter(options: WhatsAppWebhookRouterOption
       for (const entry of parsed.data.entry ?? []) {
         for (const change of entry.changes ?? []) {
           for (const msg of change.value.messages ?? []) {
+            let attachment: { bytes: Buffer; filename: string; mimeType: string } | undefined;
+            if (options.outbound?.downloadMedia) {
+              const mediaId = msg.document?.id ?? msg.image?.id;
+              if (mediaId) {
+                const downloaded = await options.outbound.downloadMedia(mediaId);
+                if (downloaded) {
+                  attachment = {
+                    bytes: downloaded.bytes,
+                    filename:
+                      msg.document?.filename ??
+                      (msg.image ? `whatsapp-image-${mediaId}.jpg` : `whatsapp-${mediaId}.bin`),
+                    mimeType:
+                      msg.document?.mime_type ?? msg.image?.mime_type ?? downloaded.mimeType,
+                  };
+                }
+              }
+            }
+
             const result = await handleIncomingWhatsAppMessage(
               options.prisma,
               {
@@ -103,6 +134,7 @@ export function createWhatsAppWebhookRouter(options: WhatsAppWebhookRouterOption
               {
                 fromPhone: msg.from,
                 text: msg.text?.body,
+                attachment,
               },
             );
             processed += 1;

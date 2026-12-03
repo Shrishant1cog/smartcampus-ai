@@ -26,6 +26,15 @@ import { createTimetableRouter } from "./routes/timetable.js";
 import { createWhatsAppLinkRouter } from "./routes/whatsapp-link.js";
 import { createWhatsAppWebhookRouter } from "./routes/whatsapp-webhook.js";
 import { IngestionPipelineService } from "./services/ingestion.js";
+import {
+  FcmPushNotificationAdapter,
+  NoopPushNotificationAdapter,
+  startReminderScheduler,
+} from "./services/notifications.js";
+import {
+  MetaWhatsAppOutboundAdapter,
+  NoopWhatsAppOutboundAdapter,
+} from "./services/whatsapp-bot.js";
 
 const SERVICE_NAME = "api";
 const VERSION = "0.1.0";
@@ -105,16 +114,36 @@ function main(): void {
     maxUploadBytes: config.storage.maxUploadBytes,
     webOrigin: config.api.webOrigin,
   });
+  const pushAdapter = FcmPushNotificationAdapter.fromEnv() ?? new NoopPushNotificationAdapter();
+  const whatsappOutbound =
+    whatsappToken !== undefined &&
+    whatsappToken !== "" &&
+    whatsappPhoneId !== undefined &&
+    whatsappPhoneId !== ""
+      ? new MetaWhatsAppOutboundAdapter({
+          accessToken: whatsappToken,
+          phoneNumberId: whatsappPhoneId,
+        })
+      : new NoopWhatsAppOutboundAdapter();
+
   const libraryRouter = createLibraryRouter({ prisma, webOrigin: config.api.webOrigin });
-  const eventsRouter = createEventsRouter({ prisma, webOrigin: config.api.webOrigin });
+  const eventsRouter = createEventsRouter({
+    prisma,
+    webOrigin: config.api.webOrigin,
+    pushAdapter,
+  });
   const notificationsRouter = createNotificationsRouter({
     prisma,
     webOrigin: config.api.webOrigin,
+    pushAdapter,
   });
   const whatsappWebhookRouter = createWhatsAppWebhookRouter({
     prisma,
-    verifyToken: process.env["WHATSAPP_WEBHOOK_VERIFY_TOKEN"],
+    verifyToken:
+      process.env["WHATSAPP_VERIFY_TOKEN"] ?? process.env["WHATSAPP_WEBHOOK_VERIFY_TOKEN"],
     appSecret: process.env["WHATSAPP_APP_SECRET"],
+    outbound: whatsappOutbound,
+    pushAdapter,
     ingestion: ingestionService,
   });
 
@@ -153,6 +182,16 @@ function main(): void {
     ],
   });
 
+  const reminderScheduler = startReminderScheduler({
+    prisma,
+    pushAdapter,
+    onError: (err) => {
+      logger.error("reminder scheduler error", {
+        reason: err instanceof Error ? err.message : "unknown error",
+      });
+    },
+  });
+
   const server = app.listen(config.api.port, config.api.host, () => {
     logger.info("api listening", {
       host: config.api.host,
@@ -163,6 +202,7 @@ function main(): void {
 
   const shutdown = (signal: string): void => {
     logger.info("shutting down", { signal });
+    reminderScheduler.stop();
     server.close(() => {
       void prisma.$disconnect().finally(() => {
         process.exit(0);
