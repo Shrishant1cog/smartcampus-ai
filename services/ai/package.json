@@ -1,0 +1,12 @@
+{
+  "name": "smartcampus-ai-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Command bridge for the SmartCampus AI Python service. Not an npm workspace — dependencies are managed by pip/uv.",
+  "scripts": {
+    "dev": "python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000",
+    "lint": "ruff check . && ruff format --check .",
+    "test": "pytest -q",
+    "typecheck": "mypy app"
+  }
+}

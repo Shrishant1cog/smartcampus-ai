@@ -1,0 +1,105 @@
+import { z } from "zod";
+
+/**
+ * Schema-validated environment configuration.
+ *
+ * Rules enforced here (see AGENTS.md §9):
+ *   - every value is validated at boot, never at first use;
+ *   - secrets are never part of the parsed, loggable shape;
+ *   - production boots fail fast when a required secret is missing.
+ */
+
+const nodeEnvSchema = z.enum(["development", "test", "production"]);
+const logLevelSchema = z.enum(["debug", "info", "warn", "error"]);
+
+export const envSchema = z.object({
+  NODE_ENV: nodeEnvSchema.default("development"),
+  LOG_LEVEL: logLevelSchema.default("info"),
+
+  API_HOST: z.string().min(1).default("127.0.0.1"),
+  API_PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
+  WEB_ORIGIN: z.url().default("http://localhost:3000"),
+
+  STORAGE_ROOT: z.string().min(1).default("./var/storage"),
+  STORAGE_QUARANTINE_DIR: z.string().min(1).default("./var/storage/quarantine"),
+  STORAGE_PERMANENT_DIR: z.string().min(1).default("./var/storage/permanent"),
+  STORAGE_TEMP_TTL_HOURS: z.coerce.number().int().positive().default(24),
+  MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(26_214_400),
+
+  AI_SERVICE_URL: z.url().default("http://127.0.0.1:8000"),
+  AI_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(60),
+});
+
+export type AppEnv = z.infer<typeof envSchema>;
+
+/**
+ * Variables that must be present in production. They are intentionally *not*
+ * part of {@link envSchema}: the parsed shape is safe to log, while these
+ * values are secret and are only checked for presence.
+ */
+export const REQUIRED_IN_PRODUCTION = [
+  "DATABASE_URL",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "AI_API_KEY",
+] as const;
+
+export class ConfigError extends Error {
+  readonly missing: readonly string[];
+
+  constructor(message: string, missing: readonly string[] = []) {
+    super(message);
+    this.name = "ConfigError";
+    this.missing = missing;
+  }
+}
+
+/** Environment variable names whose values must never be printed or logged. */
+const SECRET_NAME_PATTERN = /(SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL)/i;
+
+export function isSecretName(name: string): boolean {
+  return SECRET_NAME_PATTERN.test(name);
+}
+
+/**
+ * Parse and validate the environment.
+ *
+ * @throws {ConfigError} when a value is invalid, or when a required
+ * production variable is missing.
+ */
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("; ");
+    throw new ConfigError(`Invalid environment configuration — ${issues}`);
+  }
+
+  if (parsed.data.NODE_ENV === "production") {
+    const missing = REQUIRED_IN_PRODUCTION.filter((name) => {
+      const value = source[name];
+      return value === undefined || value.trim() === "";
+    });
+    if (missing.length > 0) {
+      throw new ConfigError(
+        `Missing required production configuration: ${missing.join(", ")}`,
+        missing,
+      );
+    }
+  }
+
+  return parsed.data;
+}
+
+/**
+ * Produce a log-safe snapshot of the environment. Secret-looking values are
+ * replaced with a fixed marker rather than being masked by length.
+ */
+export function redactEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const output: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source)) {
+    output[name] = isSecretName(name) ? "[redacted]" : (value ?? "");
+  }
+  return output;
+}

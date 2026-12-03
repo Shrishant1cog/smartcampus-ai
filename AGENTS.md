@@ -9,28 +9,31 @@ sharing a single backend and a single database.
 Core capabilities: timetable and class scheduling, notes/resources library, academic events and
 calendar, role-scoped administration, and AI-assisted ingestion of uploaded documents.
 
-## 2. Current repository state (verified 2026-12-03)
+## 2. Current repository state (verified 2026-12-03, after Phase 1B)
 
-This repository is **greenfield**. Verified contents:
+The monorepo foundation is in place. There is **still no product feature code**.
 
-| Area | State |
-|---|---|
-| Frontend | None |
-| Backend / API | None |
-| Database / schema / migrations | None |
-| Dependencies / manifests / lockfile | None |
-| API surface | None |
-| Tests | None |
-| CI, Docker, README, docs | README, `docs/BUILD_PLAN.md`, and a CI **secret-scan** workflow present. No application CI, no Docker. |
-| Source control | Git initialized on `main` in Phase 1A, with a baseline commit and a local pre-commit secret-scan hook. |
-| Credential file | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a plaintext Google OAuth secret present on disk, **git-ignored and untracked** since Phase 1A. Rotation and deletion are outstanding. |
+| Area                                | State                                                                                                                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Frontend                            | `apps/web` — Next.js 16 placeholder shell. No product screen.                                                                                                                                          |
+| Backend / API                       | `apps/api` — Express 5 skeleton with `GET /health` and the shared failure envelope. No product route.                                                                                                  |
+| AI service                          | `services/ai` — Python FastAPI skeleton with `GET /health`. No provider wired up, no analysis endpoint.                                                                                                |
+| Mobile client                       | `apps/mobile` — Flutter placeholder shell. Flutter SDK not installed; platform folders not generated.                                                                                                  |
+| Shared packages                     | `packages/{contracts,config,auth,storage,ingest}` — types and adapter seams only. No business logic.                                                                                                   |
+| Database / schema / migrations      | None — engine is still an open decision (D2).                                                                                                                                                          |
+| Dependencies / manifests / lockfile | npm workspaces + `package-lock.json`; `services/ai` has a `pyproject.toml`; `apps/mobile` has a `pubspec.yaml`.                                                                                        |
+| API surface                         | `GET /health` on the API and on the AI service, plus the shared `ApiResult` envelope in `packages/contracts`.                                                                                          |
+| Tests                               | 12 Node tests (config, auth, API) and 2 Python tests (AI service). Flutter tests written but not run.                                                                                                  |
+| CI, Docker, README, docs            | README, `docs/BUILD_PLAN.md`, `docs/adr/` (9 ADRs), and a CI **secret-scan** workflow present. No application CI, no Docker.                                                                           |
+| Source control                      | Git on `main`, with a local pre-commit secret-scan hook.                                                                                                                                               |
+| Credential file                     | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a plaintext Google OAuth secret present on disk, **git-ignored and untracked** since Phase 1A. Rotation and deletion are outstanding. |
 
 Rules for agents working in this repo today:
 
-- **There is no working implementation to preserve yet.** Do not assume any module, service, or
-  endpoint exists. Verify before you reference one.
-- The architecture in §3 is the **proposed target**, not observed reality. It is confirmed and
-  baselined in Phase 1 (`docs/BUILD_PLAN.md`).
+- **There is no working product implementation to preserve yet.** The packages and services
+  exist but are scaffolds. Do not assume a feature exists. Verify before you reference one.
+- The architecture in §3 is now the **baselined target** and is implemented as a scaffold.
+  Decisions are recorded in `docs/adr/`; read the relevant ADR before changing a stack choice.
 - **Never hardcode the Google OAuth client secret.** Load credentials from environment variables.
   The secret file is excluded from version control as of Phase 1A, but it must still be treated as
   compromised: **rotate it in Google Cloud and delete it from the working tree** (Phase 1 task 1.1).
@@ -44,39 +47,50 @@ Rules for agents working in this repo today:
 ```
                       ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
    Users ────────────▶│  Web client  │  │ Mobile client│  │ WhatsApp     │
+                      │   Next.js    │  │   Flutter    │  │  channel     │
                       └──────┬───────┘  └──────┬───────┘  └──────┬───────┘
                              │  HTTP/JSON    │                   │ webhook
                              └───────────────┴─────────┬─────────┘
                                                        ▼
                                   ┌──────────────────────────────────┐
-                                  │        Single Backend API        │
+                                  │      Single Backend API          │
+                                  │  apps/api — Express 5 + TS       │
                                   │  auth · RBAC · domain services   │
                                   ├──┬─────────┬─────────┬──────────┤
                                   ▼  ▼         ▼         ▼          ▼
                               ┌────┐ ┌───────┐ ┌───────┐ ┌───────┐ ┌────────┐
-                              │ DB │ │Storage│ │  AI   │ │Ingest │ │Notif/  │
-                              │    │ │adapters│ │provider│ │pipeline│ │WhatsApp│
-                              └────┘ └───────┘ └───────┘ └───────┘ └────────┘
-                                   one database      one source of domain truth
+                              │ DB │ │Storage│ │ Ingest│ │  AI   │ │WhatsApp│
+                              │    │ │adapters│ │pipeline│ │service│ │adapter │
+                              └────┘ └───────┘ └───────┘ └───┬───┘ └────────┘
+                                   one database              │
+                                                  Python FastAPI (services/ai)
 ```
 
-Proposed monorepo layout (workspace-based; confirm in Phase 1):
+The AI service is called over HTTP by the API. It performs extraction,
+classification, subject detection, and event understanding, and it never touches
+the database — the backend validates, gates, and persists (ADR-0004).
+
+Monorepo layout (baselined in Phase 1B; see `docs/adr/`):
 
 ```
 apps/
-  web/          React web client
-  mobile/       Mobile client
-  whatsapp/     WhatsApp channel adapter (webhook → same API/services)
+  api/          Express 5 + TypeScript — THE single backend (auth, RBAC, domain services)
+  web/          Next.js 16 web client
+  mobile/       Flutter mobile client (Dart; not an npm workspace)
 packages/
-  api/          HTTP API, auth, RBAC, domain services, job scheduling
-  db/           schema, migrations, repositories
-  ai/           AI provider adapters (extraction, classification, subject, events)
-  ingest/       upload pipeline, validation + OCR adapters, acceptance gate
-  storage/      storage adapters (quarantine/temp, permanent), cleanup jobs
-  ui/           shared tokens & components (web/mobile parity)
+  contracts/    Shared API contract types (ApiResult envelope, HealthPayload)
+  config/       Validated environment configuration (zod)
+  auth/         Auth/authz types and scope model (policy lands in Phase 1C)
+  storage/      Storage adapter seam — quarantine vs. permanent
+  ingest/       Validation / extraction / AI adapter seams
+services/
+  ai/           Python FastAPI AI understanding service (own toolchain)
 docs/
   adr/          architecture decision records
 ```
+
+The WhatsApp channel (Phase 8) is an adapter over `apps/api` — it calls the same
+services and never re-implements a rule.
 
 ### 3.1 Non-negotiable architecture rules
 
@@ -89,19 +103,22 @@ docs/
    and note relevance are server responsibilities so all three surfaces behave identically.
 4. **Extend via adapters**, not conditionals sprinkled through core logic. New file formats, OCR
    engines, AI providers, or storage backends plug into an existing interface.
+5. **The AI service is a separate process, not a second backend.** `services/ai` returns
+   structured findings and never touches the database; `apps/api` validates, gates, and
+   persists (ADR-0004).
 
 ## 4. Roles and scoped permissions
 
 Roles: **Admin**, **HOD**, **Teacher**, **Student**.
 
-| Capability | Admin | HOD | Teacher | Student |
-|---|---|---|---|---|
-| Platform settings, users, role assignment | Full | — | — | — |
-| Branch scope | All branches | **Only authorized branch** | Own subjects/sections | Enrolled class |
-| Timetable | All | Authorized branch | Own subjects | Own class |
-| Notes / resources | All | Authorized branch | Own + branch | Own class / enrolled subjects |
-| Events | All | Authorized branch | Own | Relevant to own class |
-| AI review queue | All | Authorized branch | — | — |
+| Capability                                | Admin        | HOD                        | Teacher               | Student                       |
+| ----------------------------------------- | ------------ | -------------------------- | --------------------- | ----------------------------- |
+| Platform settings, users, role assignment | Full         | —                          | —                     | —                             |
+| Branch scope                              | All branches | **Only authorized branch** | Own subjects/sections | Enrolled class                |
+| Timetable                                 | All          | Authorized branch          | Own subjects          | Own class                     |
+| Notes / resources                         | All          | Authorized branch          | Own + branch          | Own class / enrolled subjects |
+| Events                                    | All          | Authorized branch          | Own                   | Relevant to own class         |
+| AI review queue                           | All          | Authorized branch          | —                     | —                             |
 
 - **Admin manages the platform** (whole institution).
 - **HOD manages only their authorized branch.** Branch scoping is enforced server-side on every

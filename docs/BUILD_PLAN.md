@@ -12,38 +12,38 @@ The repository was inspected end to end on 2026-12-03 and was **empty apart from
 Phase 1A has since added repository hygiene, governance docs, and secret scanning — there is still
 **no application code**.
 
-| Area inspected | Finding |
-|---|---|
-| Frontend | **None.** No `apps/`, no React/Vue/Next project, no components, no styles, no build config. |
-| Backend | **None.** No server entry point, no route handlers, no service layer, no `package.json`, no lockfile, no `.env`. |
-| Database | **None.** No schema, migrations, ORM config, or connection code. No DB server reachable (no `psql`, no `sqlite3`, no Docker). |
-| Dependencies | **None.** No manifest of any kind (`package.json`, `pyproject.toml`, `requirements.txt`, `pom.xml`). |
-| APIs | **None.** No REST/RPC endpoints, no OpenAPI spec, no API client. |
-| Tests | **None.** No test files, no test runner config, no CI workflow. |
-| Repo hygiene | **Done in Phase 1A.** Git initialized on `main`; `.gitignore`, `.editorconfig`, `.gitattributes`, `README.md`, `.gitleaks.toml`, `.githooks/pre-commit`, and a CI secret-scan workflow are in place. No LICENSE yet, no Docker. |
-| Credential file | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a **plaintext Google OAuth client secret**. Present on disk but **git-ignored and untracked** since Phase 1A. Rotation and deletion are still outstanding. |
+| Area inspected  | Finding                                                                                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend        | **None.** No `apps/`, no React/Vue/Next project, no components, no styles, no build config.                                                                                                                                     |
+| Backend         | **None.** No server entry point, no route handlers, no service layer, no `package.json`, no lockfile, no `.env`.                                                                                                                |
+| Database        | **None.** No schema, migrations, ORM config, or connection code. No DB server reachable (no `psql`, no `sqlite3`, no Docker).                                                                                                   |
+| Dependencies    | **None.** No manifest of any kind (`package.json`, `pyproject.toml`, `requirements.txt`, `pom.xml`).                                                                                                                            |
+| APIs            | **None.** No REST/RPC endpoints, no OpenAPI spec, no API client.                                                                                                                                                                |
+| Tests           | **None.** No test files, no test runner config, no CI workflow.                                                                                                                                                                 |
+| Repo hygiene    | **Done in Phase 1A.** Git initialized on `main`; `.gitignore`, `.editorconfig`, `.gitattributes`, `README.md`, `.gitleaks.toml`, `.githooks/pre-commit`, and a CI secret-scan workflow are in place. No LICENSE yet, no Docker. |
+| Credential file | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a **plaintext Google OAuth client secret**. Present on disk but **git-ignored and untracked** since Phase 1A. Rotation and deletion are still outstanding.     |
 
 ### 1.1 Problems identified
 
-| # | Problem | Severity | Resolution |
-|---|---|---|---|
-| P1 | **Leaked Google OAuth client secret committed in plaintext at the repo root.** Anyone with the file can impersonate the app's OAuth client. | High | Rotate the secret in Google Cloud, delete the file from the working tree, add to `.gitignore`, load via env var only (Phase 1, task 1.1). |
-| P2 | **No version control.** No git repo, no history, no branches, no reviews, no rollback safety. | High | `git init`, `.gitignore`, baseline commit, protected `main` (Phase 1, task 1.2). |
-| P3 | **No stack decision on record.** Web, mobile, backend, database, OCR, and AI provider are all undecided; every downstream phase depends on these choices. | High | Decide D1–D8 in Phase 1 and record them as ADRs before implementation. |
-| P4 | **No domain data model.** Branch/semester/subject/section/enrollment/timetable/note/file/event relationships are undefined. | High | Baseline schema + migrations in Phase 1, extended per phase. |
-| P5 | **No auth/RBAC foundation**, yet role scoping is a core product rule. | High | Auth + shared policy module with tests in Phases 1–2. |
-| P6 | **No ingestion pipeline**, so the "never permanently store before validation + AI acceptance" rule has no enforcement point. | High | Storage abstraction + quarantine in Phase 1; full pipeline in Phase 4. |
-| P7 | **Folder name does not match the project** (`SkillLab` vs. SmartCampus AI) and the workspace path may be renamed later. | Low | Decide the canonical repo name/directory in Phase 1; all in-repo paths must not assume the current absolute path. |
-| P8 | **OCR/processing tooling absent locally** — no Tesseract, no `pdftotext`, no Poppler. | Medium | Keep OCR behind adapters; do not hardwire a local binary as the only path (Phase 4). |
-| P9 | **No local DB/container runtime** — no Docker, no Postgres client installed. | Medium | Resolve with D2; if Postgres is chosen, plan a documented install path or use a hosted/embedded dev instance. |
-| P10 | **No observability, error envelope, or logging convention** — no way to diagnose failures across three clients. | Medium | API skeleton with structured errors, request IDs, and logging in Phase 1. |
+| #   | Problem                                                                                                                                                   | Severity | Resolution                                                                                                                                |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | **Leaked Google OAuth client secret committed in plaintext at the repo root.** Anyone with the file can impersonate the app's OAuth client.               | High     | Rotate the secret in Google Cloud, delete the file from the working tree, add to `.gitignore`, load via env var only (Phase 1, task 1.1). |
+| P2  | **No version control.** No git repo, no history, no branches, no reviews, no rollback safety.                                                             | High     | `git init`, `.gitignore`, baseline commit, protected `main` (Phase 1, task 1.2).                                                          |
+| P3  | **No stack decision on record.** Web, mobile, backend, database, OCR, and AI provider are all undecided; every downstream phase depends on these choices. | High     | Decide D1–D8 in Phase 1 and record them as ADRs before implementation.                                                                    |
+| P4  | **No domain data model.** Branch/semester/subject/section/enrollment/timetable/note/file/event relationships are undefined.                               | High     | Baseline schema + migrations in Phase 1, extended per phase.                                                                              |
+| P5  | **No auth/RBAC foundation**, yet role scoping is a core product rule.                                                                                     | High     | Auth + shared policy module with tests in Phases 1–2.                                                                                     |
+| P6  | **No ingestion pipeline**, so the "never permanently store before validation + AI acceptance" rule has no enforcement point.                              | High     | Storage abstraction + quarantine in Phase 1; full pipeline in Phase 4.                                                                    |
+| P7  | **Folder name does not match the project** (`SkillLab` vs. SmartCampus AI) and the workspace path may be renamed later.                                   | Low      | Decide the canonical repo name/directory in Phase 1; all in-repo paths must not assume the current absolute path.                         |
+| P8  | **OCR/processing tooling absent locally** — no Tesseract, no `pdftotext`, no Poppler.                                                                     | Medium   | Keep OCR behind adapters; do not hardwire a local binary as the only path (Phase 4).                                                      |
+| P9  | **No local DB/container runtime** — no Docker, no Postgres client installed.                                                                              | Medium   | Resolve with D2; if Postgres is chosen, plan a documented install path or use a hosted/embedded dev instance.                             |
+| P10 | **No observability, error envelope, or logging convention** — no way to diagnose failures across three clients.                                           | Medium   | API skeleton with structured errors, request IDs, and logging in Phase 1.                                                                 |
 
 ### 1.2 Reusable code identified
 
 **None.** No file-management, OCR, or AI code exists to reuse or preserve. This is the central
 finding for the "preserve working implementations" rule: there is nothing to preserve yet, so the
-rule translates into *"build the reusable pieces once, behind adapters, and do not replace them
-later."* The architecture reserves those three seams from day one:
+rule translates into _"build the reusable pieces once, behind adapters, and do not replace them
+later."_ The architecture reserves those three seams from day one:
 
 - `packages/storage` — file-management seam (quarantine vs. permanent, deletion, cleanup).
 - `packages/ingest` — validation + OCR seam (format adapters, safe processing).
@@ -53,18 +53,18 @@ When these phases land, later phases must **extend the adapters, not fork them**
 
 ### 1.3 Toolchain available on this machine
 
-| Tool | Status |
-|---|---|
-| Node.js | v24.21.0 ✅ |
-| npm | 11.19.0 ✅ |
-| Python | 3.13.15 ✅ |
-| Git | 2.55.0 ✅ |
-| Bun | ❌ not installed |
-| Docker | ❌ not installed |
+| Tool                     | Status           |
+| ------------------------ | ---------------- |
+| Node.js                  | v24.21.0 ✅      |
+| npm                      | 11.19.0 ✅       |
+| Python                   | 3.13.15 ✅       |
+| Git                      | 2.55.0 ✅        |
+| Bun                      | ❌ not installed |
+| Docker                   | ❌ not installed |
 | Postgres client (`psql`) | ❌ not installed |
-| SQLite CLI | ❌ not installed |
-| Tesseract OCR | ❌ not installed |
-| Poppler (`pdftotext`) | ❌ not installed |
+| SQLite CLI               | ❌ not installed |
+| Tesseract OCR            | ❌ not installed |
+| Poppler (`pdftotext`)    | ❌ not installed |
 
 ---
 
@@ -121,19 +121,19 @@ graph TD
 
 ## 4. Phase status overview
 
-| Phase | Name | Depends on | Status |
-|---|---|---|---|
-| 0 | Repository hygiene & secret rotation | — | 🟢 **Complete** — Phase 1A: git init, ignore rules, editor config, README, secret scanning. Secret rotation + file deletion outstanding in Phase 1B |
-| 1 | Foundation & architecture decisions | 0 | ⬜ Not started |
-| 2 | Identity, roles & scoped access | 1 | ⬜ Not started |
-| 3 | Academic core: branch, semester, subject, timetable | 1, 2 | ⬜ Not started |
-| 4 | File ingestion, validation, OCR & AI pipeline | 1, 3 | ⬜ Not started |
-| 5 | Notes & resources library | 3, 4 | ⬜ Not started |
-| 6 | Events, expiry & calendar | 3, 4 | ⬜ Not started |
-| 7 | Role dashboards (Student / Teacher / HOD / Admin) | 2, 3, 5, 6 | ⬜ Not started |
-| 8 | WhatsApp channel | 1, 3, 6 | ⬜ Not started |
-| 9 | Mobile client | 1, 3, 7 | ⬜ Not started |
-| 10 | QA, security, performance & deployment | 1–9 | ⬜ Not started |
+| Phase | Name                                                | Depends on | Status                                                                                                                                              |
+| ----- | --------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | Repository hygiene & secret rotation                | —          | 🟢 **Complete** — Phase 1A: git init, ignore rules, editor config, README, secret scanning. Secret rotation + file deletion outstanding in Phase 1B |
+| 1     | Foundation & architecture decisions                 | 0          | 🟡 **In progress** — Phase 1A + 1B done (monorepo, tooling, ADRs); Phase 1C (schema, RBAC policy, storage adapter) not started                      |
+| 2     | Identity, roles & scoped access                     | 1          | ⬜ Not started                                                                                                                                      |
+| 3     | Academic core: branch, semester, subject, timetable | 1, 2       | ⬜ Not started                                                                                                                                      |
+| 4     | File ingestion, validation, OCR & AI pipeline       | 1, 3       | ⬜ Not started                                                                                                                                      |
+| 5     | Notes & resources library                           | 3, 4       | ⬜ Not started                                                                                                                                      |
+| 6     | Events, expiry & calendar                           | 3, 4       | ⬜ Not started                                                                                                                                      |
+| 7     | Role dashboards (Student / Teacher / HOD / Admin)   | 2, 3, 5, 6 | ⬜ Not started                                                                                                                                      |
+| 8     | WhatsApp channel                                    | 1, 3, 6    | ⬜ Not started                                                                                                                                      |
+| 9     | Mobile client                                       | 1, 3, 7    | ⬜ Not started                                                                                                                                      |
+| 10    | QA, security, performance & deployment              | 1–9        | ⬜ Not started                                                                                                                                      |
 
 Status legend: ⬜ Not started · 🟡 In progress · 🟢 Complete · 🔴 Blocked
 
@@ -142,9 +142,11 @@ Status legend: ⬜ Not started · 🟡 In progress · 🟢 Complete · 🔴 Bloc
 ## 5. Phase detail
 
 ### Phase 0 — Repository hygiene & secret rotation
+
 **Status:** 🟢 Complete (Phase 1A) · **Depends on:** —
 
 Completed:
+
 - Full repository inspection (frontend, backend, database, dependencies, APIs, tests).
 - Root [`AGENTS.md`](../AGENTS.md) created with architecture and product rules.
 - This build plan created.
@@ -154,10 +156,12 @@ Completed:
   files and history.
 
 Remaining (Phase 1B, task 1.1):
+
 - **Rotate the Google OAuth secret** in Google Cloud and delete the local file. It is currently
   ignored by git but still present in plaintext on disk, so it must be treated as compromised.
 
 ### Phase 1 — Foundation & architecture decisions
+
 **Status:** 🟡 In progress — Phase 1A (repository hygiene) complete; 1B onward not started · **Depends on:** Phase 0
 
 **Objective:** Turn the empty repository into a runnable, safe, testable foundation with the
@@ -165,21 +169,22 @@ architecture decisions locked and recorded — without building product features
 
 **Tasks**
 
-| # | Task | Notes | State |
-|---|---|---|---|
-| 1.1 | **Rotate and untrack the Google OAuth secret.** Rotate in Google Cloud, delete the JSON from the working tree, add `*.apps.googleusercontent.com.json` and `.env*` (except `.env.example`) to `.gitignore`, document env var names. | Closes P1. Highest priority. | 🟡 **Partial** (Phase 1A): ignore rules + env var names done; **rotation and deletion outstanding** — needs the owner in Google Cloud. |
-| 1.2 | **Initialize git:** `git init`, `.gitignore`, `.editorconfig`, LICENSE, README, baseline commit, protected `main` branch, optional secret scanning in CI. | Closes P2. | 🟡 **Partial** (Phase 1A): git init on `main`, `.gitignore`, `.editorconfig`, `.gitattributes`, README, baseline commit, and gitleaks (local hook + CI workflow) done. LICENSE and remote/branch protection still outstanding. |
-| 1.3 | **Resolve open decisions D1–D8** (§6) and write ADRs to `docs/adr/`. | Closes P3. Blocks all later phases. | ⬜ |
-| 1.4 | **Scaffold the monorepo** per `AGENTS.md` §3 (`apps/web`, `apps/mobile`, `apps/whatsapp`, `packages/{api,db,ai,ingest,storage,ui}`) with workspace tooling, shared TypeScript config, lint/format, consistent naming. | Mobile/WhatsApp folders may start as thin placeholders to keep the layout honest. | ⬜ |
-| 1.5 | **Config & secrets module:** schema-validated env loading (e.g. zod), `.env.example`, fail-fast on missing required config, secrets never logged. | | ⬜ |
-| 1.6 | **Database baseline:** migration tool + first migration for `users`, `roles`, `branches`, `semesters`, `subjects`, `subject_color_slots`, `sections`, `enrollments`, `timetable_entries`, `notes`, `files`, `file_ai_results`, `events`, `audit_log`, `whatsapp_sessions`. Seed one Admin/HOD/Teacher/Student for local dev. | Closes P4. Design for event expiry fields from the start. | ⬜ |
-| 1.7 | **RBAC policy module:** one shared permission module implementing the `AGENTS.md` §4 matrix, with branch/enrollment scoping helpers and unit tests. No UI-only enforcement. | Closes P5 (backend half). | ⬜ |
-| 1.8 | **Storage abstraction:** `packages/storage` with `quarantine`, `permanent`, `delete`, `cleanupExpired`; local-disk adapter now, object-store adapter later. Quarantine and permanent roots are physically separate paths. | Closes P6 (backend seam). Makes "never promote before acceptance" structurally enforceable. | ⬜ |
-| 1.9 | **API skeleton:** health endpoint, error envelope, request validation, auth middleware stub, request IDs, structured logging, pagination helper. | Closes P10. | ⬜ |
-| 1.10 | **Test harness & CI skeleton:** unit + integration test setup, isolated test database, CI workflow running lint + tests. | | ⬜ |
-| 1.11 | **Docs baseline:** update `AGENTS.md` §2/§3 to reflect the now-decided stack, add `README.md`, `docs/adr/`, environment setup guide. | README added in Phase 1A; stack sections still to update after 1.3. | 🟡 Partial |
+| #    | Task                                                                                                                                                                                                                                                                                                                         | Notes                                                                                       | State                                                                                                                                                                                                                          |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1.1  | **Rotate and untrack the Google OAuth secret.** Rotate in Google Cloud, delete the JSON from the working tree, add `*.apps.googleusercontent.com.json` and `.env*` (except `.env.example`) to `.gitignore`, document env var names.                                                                                          | Closes P1. Highest priority.                                                                | 🟡 **Partial** (Phase 1A): ignore rules + env var names done; **rotation and deletion outstanding** — needs the owner in Google Cloud.                                                                                         |
+| 1.2  | **Initialize git:** `git init`, `.gitignore`, `.editorconfig`, LICENSE, README, baseline commit, protected `main` branch, optional secret scanning in CI.                                                                                                                                                                    | Closes P2.                                                                                  | 🟡 **Partial** (Phase 1A): git init on `main`, `.gitignore`, `.editorconfig`, `.gitattributes`, README, baseline commit, and gitleaks (local hook + CI workflow) done. LICENSE and remote/branch protection still outstanding. |
+| 1.3  | **Resolve open decisions D1–D8** (§6) and write ADRs to `docs/adr/`.                                                                                                                                                                                                                                                         | Closes P3. Blocks all later phases.                                                         | 🟡 **Partial** (Phase 1B): D1, D3, D4 decided with ADRs; D2, D5, D6, D7, D8 still open. 9 ADRs written.                                                                                                                        |
+| 1.4  | **Scaffold the monorepo** per `AGENTS.md` §3 (`apps/web`, `apps/api`, `apps/mobile`, `services/ai`, `packages/{contracts,config,auth,storage,ingest}`) with workspace tooling, shared TypeScript config, lint/format, consistent naming.                                                                                     | Closes P3.                                                                                  | 🟢 **Done** (Phase 1B): npm workspaces, 5 shared packages, Express API, Next.js web, FastAPI AI service, Flutter shell. ADR-0001.                                                                                              |
+| 1.5  | **Config & secrets module:** schema-validated env loading (e.g. zod), `.env.example`, fail-fast on missing required config, secrets never logged.                                                                                                                                                                            |                                                                                             | 🟢 **Done** (Phase 1B): `packages/config` (zod), root `.env.example`, `redactEnv`, production fail-fast; 7 tests. ADR-0008.                                                                                                    |
+| 1.6  | **Database baseline:** migration tool + first migration for `users`, `roles`, `branches`, `semesters`, `subjects`, `subject_color_slots`, `sections`, `enrollments`, `timetable_entries`, `notes`, `files`, `file_ai_results`, `events`, `audit_log`, `whatsapp_sessions`. Seed one Admin/HOD/Teacher/Student for local dev. | Closes P4. Design for event expiry fields from the start.                                   | ⬜ **Not started** — blocked on D2 (database engine).                                                                                                                                                                          |
+| 1.7  | **RBAC policy module:** one shared permission module implementing the `AGENTS.md` §4 matrix, with branch/enrollment scoping helpers and unit tests. No UI-only enforcement.                                                                                                                                                  | Closes P5 (backend half).                                                                   | 🟡 **Partial** (Phase 1B): role + scope types and the `AuthPrincipal` shape exist in `packages/auth`; the permission matrix itself is not implemented.                                                                         |
+| 1.8  | **Storage abstraction:** `packages/storage` with `quarantine`, `permanent`, `delete`, `cleanupExpired`; local-disk adapter now, object-store adapter later. Quarantine and permanent roots are physically separate paths.                                                                                                    | Closes P6 (backend seam). Makes "never promote before acceptance" structurally enforceable. | 🟡 **Partial** (Phase 1B): the `StorageAdapter` seam exists with separate `writeTemporary` / `writePermanent` operations; no adapter implementation yet. Blocked on D8.                                                        |
+| 1.9  | **API skeleton:** health endpoint, error envelope, request validation, auth middleware stub, request IDs, structured logging, pagination helper.                                                                                                                                                                             | Closes P10.                                                                                 | 🟡 **Partial** (Phase 1B): Express app, `GET /health`, shared failure envelope, CORS, structured logger with secret-safe error handling. Request validation, auth middleware, request IDs and pagination are not implemented.  |
+| 1.10 | **Test harness & CI skeleton:** unit + integration test setup, isolated test database, CI workflow running lint + tests.                                                                                                                                                                                                     |                                                                                             | 🟡 **Partial** (Phase 1B): Node test runner + 12 TS tests, pytest + 2 Python tests, ESLint/Prettier/tsc/ruff/mypy gates all green. No application CI workflow and no isolated test database yet.                               |
+| 1.11 | **Docs baseline:** update `AGENTS.md` §2/§3 to reflect the now-decided stack, add `README.md`, `docs/adr/`, environment setup guide.                                                                                                                                                                                         | Environment setup guide lives in the root README plus per-app READMEs.                      | 🟢 **Done** (Phase 1B): README rewritten with the real stack, `AGENTS.md` §2/§3 updated, `docs/adr/` with 9 ADRs plus an index.                                                                                                |
 
 **Exit criteria**
+
 - A clean clone installs and runs; `main` is green in CI.
 - No credential is present in the working tree or git history; the old secret is rotated and invalid.
 - The schema migration applies and the four roles can be seeded.
@@ -188,6 +193,7 @@ architecture decisions locked and recorded — without building product features
 - D1–D8 are decided and each has an ADR.
 
 ### Phase 2 — Identity, roles & scoped access
+
 **Depends on:** Phase 1 · **Status:** ⬜ Not started
 
 Google OAuth sign-in (web) · account linking for students · role assignment and HOD branch
@@ -199,6 +205,7 @@ account/admin screens for role assignment.
 another class are rejected by the API, not merely hidden in the UI.
 
 ### Phase 3 — Academic core
+
 **Depends on:** Phases 1, 2 · **Status:** ⬜ Not started
 
 Branch / semester / section CRUD · subject catalog with **stable per-subject color slots** (server-owned, never computed per render) · timetable CRUD and queries · **timetable cell = subject name only, no room number** · "current class" and "next class" resolution by role (student: own class; teacher: own subjects) · timetable API contract shared by web/mobile/WhatsApp.
@@ -206,6 +213,7 @@ Branch / semester / section CRUD · subject catalog with **stable per-subject co
 **Exit criteria:** the same subject always renders in the same color across all clients; timetable payloads contain no room numbers in cells; current/next class resolution is covered by tests.
 
 ### Phase 4 — File ingestion, validation, OCR & AI
+
 **Depends on:** Phases 1, 3 · **Status:** ⬜ Not started
 
 Upload endpoint (auth, size/type limits, rate limiting) · **quarantine-first** storage path ·
@@ -222,6 +230,7 @@ exists**; a valid file is promoted only after the acceptance gate passes; a stal
 reaped by the cleanup job.
 
 ### Phase 5 — Notes & resources library
+
 **Depends on:** Phases 3, 4 · **Status:** ⬜ Not started
 
 Notes created from accepted uploads · tagging to subjects/semesters/branches · visibility and
@@ -232,6 +241,7 @@ and search.
 subject scope.
 
 ### Phase 6 — Events, expiry & calendar
+
 **Depends on:** Phases 3, 4 · **Status:** ⬜ Not started
 
 Event CRUD and schema with explicit expiry fields · events created/updated from AI-understood
@@ -243,6 +253,7 @@ exposed **in the sidebar**, not the homepage · upcoming-events feed for the stu
 historical queries, but appears in no dashboard or homepage feed; expiry is never decided client-side.
 
 ### Phase 7 — Role dashboards
+
 **Depends on:** Phases 2, 3, 5, 6 · **Status:** ⬜ Not started
 
 Student homepage (**current/next class, relevant notes, upcoming events**) · teacher dashboard
@@ -254,6 +265,7 @@ empty/loading/error states · accessibility baseline.
 branches; the calendar is reachable from the sidebar and absent from the homepage.
 
 ### Phase 8 — WhatsApp channel
+
 **Depends on:** Phases 1, 3, 6 · **Status:** ⬜ Not started
 
 WhatsApp Cloud API webhook adapter · message-to-command routing · **all commands call the same API
@@ -265,6 +277,7 @@ and expiry rules.
 client, with expired events excluded.
 
 ### Phase 9 — Mobile client
+
 **Depends on:** Phases 1, 3, 7 · **Status:** ⬜ Not started
 
 Mobile client over the same API (no new backend) · student and teacher home screens · timetable
@@ -275,6 +288,7 @@ offline caching / stale-data handling · deep links and push notifications (opti
 duplicated on-device.
 
 ### Phase 10 — QA, security, performance & deployment
+
 **Depends on:** Phases 1–9 · **Status:** ⬜ Not started
 
 Security review (auth, upload abuse, injection, secret handling, rate limits) · RBAC regression
@@ -288,18 +302,29 @@ end-to-end journey passes in staging.
 
 ---
 
-## 6. Open decisions (must be resolved in Phase 1)
+## 6. Technology decisions
 
-| ID | Decision | Options | Recommendation | Status |
-|---|---|---|---|---|
-| D1 | Backend language & framework | Node + Fastify / NestJS; Python + FastAPI | Node + Fastify (or NestJS) — shares the TypeScript toolchain with the web client | ⬜ Open |
-| D2 | Database | PostgreSQL; MySQL; SQLite (dev only) | PostgreSQL — relational fit for timetable/enrollment/branch scoping; note: no local server or Docker currently installed (P9) | ⬜ Open |
-| D3 | Frontend web stack | React + Vite + TypeScript; Next.js | React + Vite SPA — lighter, and the API is already a separate backend | ⬜ Open |
-| D4 | Mobile stack | React Native (Expo); Flutter | React Native/Expo — reuses the web TypeScript types and shared `packages/ui` | ⬜ Open |
-| D5 | Auth | Google OAuth (required) + server sessions; add password/OTP later | Google OAuth with server-side sessions and role lookup | ⬜ Open |
-| D6 | OCR / extraction engines | Tesseract; PaddleOCR; cloud OCR (Google Document AI, Textract); native parsers | Native parsers first, OCR adapter for scans, one cloud OCR fallback behind the same interface | ⬜ Open |
-| D7 | AI provider & model | Google Gemini; Anthropic; OpenAI-compatible; local | Gemini — aligns with the existing Google integration; keep the provider behind `packages/ai` | ⬜ Open |
-| D8 | Storage backend | Local disk (dev); S3-compatible object storage (prod) | S3-compatible in production; local-disk adapter in development | ⬜ Open |
+Decided decisions link to their ADR. Open decisions still need one before the phase that
+depends on them starts.
+
+| ID  | Decision                     | Outcome                                                                                                                       | Status                                                                 |
+| --- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| D1  | Backend language & framework | **Express 5 + TypeScript** on Node 24 (ESM). FastAPI is reserved for the AI service only.                                     | ✅ Decided — [ADR-0003](../adr/0003-backend-api-express-typescript.md) |
+| D2  | Database                     | PostgreSQL — relational fit for timetable/enrollment/branch scoping; note: no local server or Docker currently installed (P9) | ⬜ **Open** — needed in Phase 1C                                       |
+| D3  | Frontend web stack           | **Next.js 16 (App Router) + React 19 + TypeScript**                                                                           | ✅ Decided — [ADR-0002](../adr/0002-web-client-nextjs.md)              |
+| D4  | Mobile stack                 | **Flutter / Dart** — a thin client over the same API                                                                          | ✅ Decided — [ADR-0005](../adr/0005-mobile-client-flutter.md)          |
+| D5  | Auth                         | Google OAuth with server-side sessions and role lookup                                                                        | ⬜ **Open** — needed in Phase 2                                        |
+| D6  | OCR / extraction engines     | Native parsers first, OCR adapter for scans, one cloud OCR fallback behind the same interface                                 | ⬜ **Open** — needed in Phase 4                                        |
+| D7  | AI provider & model          | Provider-agnostic adapter behind the Python AI service; provider chosen in Phase 4                                            | ⬜ **Open** — needed in Phase 4                                        |
+| D8  | Storage backend              | S3-compatible in production; local-disk adapter in development                                                                | ⬜ **Open** — needed in Phase 1C                                       |
+
+Additional decisions taken in Phase 1B and recorded as ADRs: monorepo layout and npm
+workspaces ([0001](../adr/0001-monorepo-layout-and-workspaces.md)), the Python FastAPI AI
+service ([0004](../adr/0004-ai-service-fastapi-python.md)), shared TypeScript configuration
+([0006](../adr/0006-typescript-shared-configuration.md)), linting and formatting
+([0007](../adr/0007-linting-and-formatting.md)), configuration and secret handling
+([0008](../adr/0008-configuration-and-secrets.md)), and cross-language API contracts
+([0009](../adr/0009-service-contracts.md)).
 
 Also to confirm: canonical repository/directory name (P7), and whether WhatsApp uses the Cloud API
 or a business-provider integration.
@@ -308,33 +333,33 @@ or a business-provider integration.
 
 ## 7. Risks
 
-| Risk | Impact | Mitigation |
-|---|---|---|
-| Scope creep across three clients | High | Build the backend once; clients are adapters over it. Phase order enforces this. |
-| AI output accepted blindly | High | Acceptance gate with required fields, subject resolution, and confidence threshold; rejected files deleted. |
-| Stale permanent files from a crashed pipeline | Medium | Quarantine-only upload path; explicit promotion; scheduled cleanup of temporary files. |
-| Expiry logic drifting between clients | Medium | Backend computes and filters; clients never decide expiry. |
-| Subject color drift between surfaces | Medium | Server-owned color slot per subject; a shared color map used by web, mobile, and WhatsApp. |
-| Secret leakage recurrence | High | Phase 1 secret rotation, `.gitignore`, env-only config, CI secret scanning, pre-commit guard. |
-| Missing local DB/OCR tooling blocking setup | Medium | Resolve D2/D6 first; provide a documented install path; keep OCR pluggable. |
-| Undocumented decisions resurfacing later | Medium | ADRs for every hard-to-reverse choice; AGENTS.md kept current. |
+| Risk                                          | Impact | Mitigation                                                                                                  |
+| --------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------- |
+| Scope creep across three clients              | High   | Build the backend once; clients are adapters over it. Phase order enforces this.                            |
+| AI output accepted blindly                    | High   | Acceptance gate with required fields, subject resolution, and confidence threshold; rejected files deleted. |
+| Stale permanent files from a crashed pipeline | Medium | Quarantine-only upload path; explicit promotion; scheduled cleanup of temporary files.                      |
+| Expiry logic drifting between clients         | Medium | Backend computes and filters; clients never decide expiry.                                                  |
+| Subject color drift between surfaces          | Medium | Server-owned color slot per subject; a shared color map used by web, mobile, and WhatsApp.                  |
+| Secret leakage recurrence                     | High   | Phase 1 secret rotation, `.gitignore`, env-only config, CI secret scanning, pre-commit guard.               |
+| Missing local DB/OCR tooling blocking setup   | Medium | Resolve D2/D6 first; provide a documented install path; keep OCR pluggable.                                 |
+| Undocumented decisions resurfacing later      | Medium | ADRs for every hard-to-reverse choice; AGENTS.md kept current.                                              |
 
 ---
 
 ## 8. Current completion summary
 
-| Phase | Completion |
-|---|---|
-| 0 — Repository hygiene | 🟢 Complete — Phase 1A: git init on `main`, ignore rules, editor config, README, gitleaks (local hook + CI). **OAuth secret rotation and local file deletion still outstanding.** |
-| 1 — Foundation & architecture decisions | ⬜ 0% |
-| 2 — Identity, roles & scoped access | ⬜ 0% |
-| 3 — Academic core | ⬜ 0% |
-| 4 — File ingestion, OCR & AI | ⬜ 0% |
-| 5 — Notes & resources | ⬜ 0% |
-| 6 — Events, expiry & calendar | ⬜ 0% |
-| 7 — Role dashboards | ⬜ 0% |
-| 8 — WhatsApp channel | ⬜ 0% |
-| 9 — Mobile client | ⬜ 0% |
-| 10 — QA, security & launch | ⬜ 0% |
+| Phase                                   | Completion                                                                                                                                                                                                                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 — Repository hygiene                  | 🟢 Complete — Phase 1A: git init on `main`, ignore rules, editor config, README, gitleaks (local hook + CI). **OAuth secret rotation and local file deletion still outstanding.**                                                                                          |
+| 1 — Foundation & architecture decisions | 🟡 In progress — **Phase 1A + 1B complete** (monorepo, tooling, ADRs, config module, API skeleton, tests). Remaining: 1.1 secret rotation, 1.6 schema (blocked on D2), 1.7 RBAC matrix, 1.8 storage adapter (blocked on D8), 1.9 validation/auth/request IDs, 1.10 app CI. |
+| 2 — Identity, roles & scoped access     | ⬜ 0%                                                                                                                                                                                                                                                                      |
+| 3 — Academic core                       | ⬜ 0%                                                                                                                                                                                                                                                                      |
+| 4 — File ingestion, OCR & AI            | ⬜ 0%                                                                                                                                                                                                                                                                      |
+| 5 — Notes & resources                   | ⬜ 0%                                                                                                                                                                                                                                                                      |
+| 6 — Events, expiry & calendar           | ⬜ 0%                                                                                                                                                                                                                                                                      |
+| 7 — Role dashboards                     | ⬜ 0%                                                                                                                                                                                                                                                                      |
+| 8 — WhatsApp channel                    | ⬜ 0%                                                                                                                                                                                                                                                                      |
+| 9 — Mobile client                       | ⬜ 0%                                                                                                                                                                                                                                                                      |
+| 10 — QA, security & launch              | ⬜ 0%                                                                                                                                                                                                                                                                      |
 
 **Overall:** documentation and planning complete; no product code exists yet.

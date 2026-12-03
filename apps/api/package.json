@@ -1,0 +1,30 @@
+{
+  "name": "@smartcampus/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SmartCampus AI backend — the single API for web, mobile, and WhatsApp",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
+    "test": "node --import tsx --test \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@smartcampus/auth": "*",
+    "@smartcampus/config": "*",
+    "@smartcampus/contracts": "*",
+    "@smartcampus/ingest": "*",
+    "@smartcampus/storage": "*",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "tsx": "^4.23.15"
+  }
+}

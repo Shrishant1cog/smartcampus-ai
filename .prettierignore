@@ -1,0 +1,31 @@
+# Build output
+dist
+build
+out
+.next
+coverage
+*.tsbuildinfo
+
+# Dependencies
+node_modules
+
+# Python
+.venv
+__pycache__
+*.egg-info
+.pytest_cache
+.ruff_cache
+
+# Flutter / Dart
+.dart_tool
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Secret scanning artifacts
+gitleaks-report.*
+*.sarif
+
+# Lockfiles are formatted by their own tooling
+package-lock.json
+pubspec.lock
+uv.lock

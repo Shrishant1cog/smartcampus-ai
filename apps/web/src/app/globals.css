@@ -1,0 +1,136 @@
+:root {
+  --surface: #ffffff;
+  --surface-muted: #f5f6f8;
+  --border: #e2e5ea;
+  --text: #16191d;
+  --text-muted: #5b6472;
+  --accent: #2f5bd8;
+  --radius: 10px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --space-5: 2.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #14171b;
+    --surface-muted: #1c2026;
+    --border: #2b313a;
+    --text: #eef1f5;
+    --text-muted: #9aa4b2;
+    --accent: #8fb0ff;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--surface-muted);
+  color: var(--text);
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  line-height: 1.6;
+}
+
+.shell {
+  margin: 0 auto;
+  max-width: 68rem;
+  padding: var(--space-4);
+}
+
+.shell__header {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+  padding-bottom: var(--space-3);
+}
+
+.shell__brand {
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.shell__badge {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  padding: var(--space-1) var(--space-3);
+}
+
+.shell__main {
+  padding-top: var(--space-4);
+}
+
+.intro__title {
+  font-size: clamp(1.6rem, 4vw, 2.25rem);
+  letter-spacing: -0.02em;
+  margin: 0 0 var(--space-2);
+}
+
+.intro__lead {
+  color: var(--text-muted);
+  margin: 0 0 var(--space-5);
+  max-width: 46rem;
+}
+
+.grid {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+}
+
+.card__title {
+  font-size: 1rem;
+  margin: 0 0 var(--space-2);
+}
+
+.card__list {
+  color: var(--text-muted);
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.card__list li + li {
+  margin-top: var(--space-1);
+}
+
+.intro__note {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  margin-top: var(--space-5);
+}
+
+code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.85em;
+  padding: 0.1em 0.35em;
+}

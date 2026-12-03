@@ -1,0 +1,25 @@
+{
+  "name": "@smartcampus/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SmartCampus AI web client",
+  "scripts": {
+    "prebuild": "npm run build --workspace @smartcampus/contracts",
+    "build": "next build",
+    "predev": "npm run build --workspace @smartcampus/contracts",
+    "dev": "next dev --port 3000",
+    "pretypecheck": "npm run build --workspace @smartcampus/contracts",
+    "start": "next start --port 3000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@smartcampus/contracts": "*",
+    "next": "^16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0"
+  }
+}

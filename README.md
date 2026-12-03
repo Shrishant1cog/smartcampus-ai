@@ -5,13 +5,16 @@
 SmartCampus AI serves one institution through three surfaces — **Web**, **Mobile**, and
 **WhatsApp** — all backed by a **single backend and a single database**.
 
-> ### Status: greenfield — Phase 1A (repository hygiene)
-> No application code exists yet. The repository currently contains project governance
-> documentation, repository hygiene configuration, and secret-scanning setup only.
-> Feature work begins in **Phase 1B** (foundation & architecture decisions).
+> ### Status: greenfield — Phase 1B complete (monorepo foundation)
+>
+> The monorepo, shared tooling, and architecture decisions are in place. **No product
+> feature is implemented yet** — the services contain a health probe and nothing else.
+> Next up is **Phase 1C** (database, schema, RBAC policy, storage adapter, request
+> validation).
 >
 > - Architecture and product rules → [`AGENTS.md`](./AGENTS.md)
 > - Phases, dependencies and status → [`docs/BUILD_PLAN.md`](./docs/BUILD_PLAN.md)
+> - Technology decisions → [`docs/adr/`](./docs/adr/README.md)
 
 ---
 
@@ -20,176 +23,214 @@ SmartCampus AI serves one institution through three surfaces — **Web**, **Mobi
 ```
                       ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
    Users ────────────▶│  Web client  │  │ Mobile client│  │ WhatsApp     │
+                      │   Next.js    │  │   Flutter    │  │  channel     │
                       └──────┬───────┘  └──────┬───────┘  └──────┬───────┘
                              │  HTTP/JSON    │                   │ webhook
                              └───────────────┴─────────┬─────────┘
                                                        ▼
                                   ┌──────────────────────────────────┐
-                                  │        Single Backend API        │
+                                  │      Single Backend API          │
+                                  │  apps/api — Express 5 + TS       │
                                   │  auth · RBAC · domain services   │
                                   ├──┬─────────┬─────────┬──────────┤
                                   ▼  ▼         ▼         ▼          ▼
                               ┌────┐ ┌───────┐ ┌───────┐ ┌───────┐ ┌────────┐
-                              │ DB │ │Storage│ │  AI   │ │Ingest │ │Notif/  │
-                              │    │ │adapters│ │provider│ │pipeline│ │WhatsApp│
-                              └────┘ └───────┘ └───────┘ └───────┘ └────────┘
-                                   one database      one source of domain truth
+                              │ DB │ │Storage│ │ Ingest│ │  AI   │ │WhatsApp│
+                              │    │ │adapters│ │pipeline│ │service│ │adapter │
+                              └────┘ └───────┘ └───────┘ └───┬───┘ └────────┘
+                                   one database              │
+                                                  Python FastAPI (services/ai)
 ```
 
 ### Invariants
 
-| Rule | Meaning |
-|---|---|
-| One backend, one database | Web, mobile, and WhatsApp are thin clients over the same API. No client touches the database directly. |
-| Server-side authorization | Roles are **Admin**, **HOD**, **Teacher**, **Student**. Permissions are enforced by the backend, never by hiding UI controls. |
+| Rule                                | Meaning                                                                                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| One backend, one database           | Web, mobile, and WhatsApp are thin clients over the same API. No client touches the database directly.                                      |
+| Server-side authorization           | Roles are **Admin**, **HOD**, **Teacher**, **Student**. Permissions are enforced by the backend, never by hiding UI controls.               |
 | Quarantine before permanent storage | Uploads land in temporary storage, pass technical validation **and** AI acceptance, and only then are promoted. Rejected files are deleted. |
-| Safe format adapters | Each supported format is handled by its own processing adapter; unsupported or invalid files are rejected with a clear reason. |
-| AI does the understanding | Extraction, classification, subject detection, and event understanding. The backend still validates and persists. |
-| Backend owns expiry | Expired events stay in the database and disappear from normal dashboards. The server decides what is expired. |
-| One subject, one color | Timetable cells show the **subject name only** (no room numbers), and a subject always renders in the same color across every surface. |
+| Safe format adapters                | Each supported format is handled by its own processing adapter; unsupported or invalid files are rejected with a clear reason.              |
+| AI does the understanding           | Extraction, classification, subject detection, and event understanding. The backend still validates and persists.                           |
+| Backend owns expiry                 | Expired events stay in the database and disappear from normal dashboards. The server decides what is expired.                               |
+| One subject, one color              | Timetable cells show the **subject name only** (no room numbers), and a subject always renders in the same color across every surface.      |
 
 Full detail: [`AGENTS.md`](./AGENTS.md).
 
 ---
 
+## Stack
+
+| Layer         | Technology                                        | Location        |
+| ------------- | ------------------------------------------------- | --------------- |
+| Web client    | Next.js 16 (App Router), React 19, TypeScript     | `apps/web`      |
+| Backend API   | Express 5, TypeScript (Node 24, ESM)              | `apps/api`      |
+| AI service    | Python 3.12+, FastAPI, Pydantic                   | `services/ai`   |
+| Mobile client | Flutter / Dart                                    | `apps/mobile`   |
+| Shared code   | TypeScript packages                               | `packages/*`    |
+| Tooling       | TypeScript 5.9, ESLint 10, Prettier 3, ruff, mypy | repository root |
+
+Every choice is recorded with its rationale in [`docs/adr/`](./docs/adr/README.md).
+
+---
+
 ## Repository layout
 
-Planned monorepo layout (workspace-based), confirmed in Phase 1B:
-
 ```
-apps/
-  web/          React web client
-  mobile/       Mobile client
-  whatsapp/     WhatsApp channel adapter (webhook -> same API/services)
-packages/
-  api/          HTTP API, auth, RBAC, domain services, job scheduling
-  db/           schema, migrations, repositories
-  ai/           AI provider adapters
-  ingest/       upload pipeline, validation + OCR adapters, acceptance gate
-  storage/      storage adapters (quarantine/temp, permanent), cleanup jobs
-  ui/           shared tokens & components (web/mobile parity)
-docs/
-  adr/          architecture decision records
-  BUILD_PLAN.md phases, dependencies, completion status
+smartcampus-ai/
+├── apps/
+│   ├── api/            @smartcampus/api      Express 5 + TypeScript — the single backend
+│   ├── web/            @smartcampus/web      Next.js 16 web client
+│   └── mobile/                              Flutter mobile client (Dart, not an npm workspace)
+├── packages/
+│   ├── contracts/      @smartcampus/contracts Shared API contract types
+│   ├── config/         @smartcampus/config   Validated environment configuration
+│   ├── auth/           @smartcampus/auth     Auth/authz types (policy not yet implemented)
+│   ├── storage/        @smartcampus/storage  Storage adapter seam (quarantine vs permanent)
+│   └── ingest/         @smartcampus/ingest   Validation / extraction / AI adapter seams
+├── services/
+│   └── ai/                                  Python FastAPI AI understanding service
+├── docs/
+│   ├── adr/                                  Architecture decision records
+│   └── BUILD_PLAN.md                        Phases, dependencies, completion status
+├── AGENTS.md                                Architecture and product rules
+├── package.json                             npm workspaces + root scripts
+├── tsconfig.base.json                       Shared TypeScript configuration
+├── eslint.config.mjs                        Single ESLint flat config
+└── .prettierrc.json                         Single Prettier config
 ```
 
 ---
 
 ## Prerequisites
 
-Available on the current development machine:
+| Tool                                             | Version                   | Needed for                        |
+| ------------------------------------------------ | ------------------------- | --------------------------------- |
+| Node.js                                          | 24 (`.nvmrc`)             | API, web, packages                |
+| npm                                              | 11                        | workspace install                 |
+| Python                                           | 3.12+ (3.13.15 installed) | AI service                        |
+| Flutter                                          | 3.24+ (Dart >= 3.5)       | Mobile client — **not installed** |
+| [gitleaks](https://github.com/gitleaks/gitleaks) | 8.30+                     | Secret scanning                   |
 
-| Tool | Version |
-|---|---|
-| Node.js | v24.21.0 |
-| npm | 11.19.0 |
-| Python | 3.13.15 |
-| Git | 2.55.0 |
-| [gitleaks](https://github.com/gitleaks/gitleaks) | 8.30.1 (secret scanning) |
-
-Not yet installed — required decisions are tracked as D1–D8 in
-[`docs/BUILD_PLAN.md`](./docs/BUILD_PLAN.md): a database server (PostgreSQL candidate),
-Docker, and OCR engines (Tesseract / PaddleOCR / cloud OCR).
+Database, storage backend, OCR engine, and AI provider are still open decisions — see
+[`docs/adr/README.md`](./docs/adr/README.md#open-decisions-no-adr-yet).
 
 ---
 
 ## Getting started
 
-There is nothing to run yet. Today the repository supports only:
+### TypeScript stack (API, web, packages)
 
 ```bash
-# clone
-git clone <repository-url>
-cd SmartCampus
-
-# verify the working tree is clean and no credential is tracked
-git status
-git ls-files
+npm install          # installs and links all workspaces
+npm run build        # builds the TS solution, then the Next.js app
+npm run verify       # format:check + lint + typecheck + test
 ```
 
-Application setup instructions will be added in Phase 1B once the stack is decided.
+### AI service (Python)
+
+```bash
+cd services/ai
+python -m venv .venv
+.venv/Scripts/activate          # Windows
+# source .venv/bin/activate     # macOS / Linux
+pip install -e ".[dev]"
+```
+
+### Mobile client (Flutter)
+
+```bash
+cd apps/mobile
+flutter create --platforms=android,ios,web .   # generates the platform folders
+flutter pub get
+```
+
+---
+
+## Scripts
+
+Run from the repository root:
+
+| Script                   | What it does                                            |
+| ------------------------ | ------------------------------------------------------- |
+| `npm run build`          | Builds the TS solution, then the Next.js app            |
+| `npm run build:solution` | `tsc -b` over the project-reference solution only       |
+| `npm run typecheck`      | Type-checks the whole TS stack (solution + workspaces)  |
+| `npm run lint`           | ESLint over all TypeScript                              |
+| `npm run format`         | Prettier write                                          |
+| `npm run format:check`   | Prettier check (used by `verify`)                       |
+| `npm test`               | Node test-runner tests across the workspaces            |
+| `npm run verify`         | `format:check` → `lint` → `typecheck` → `test`          |
+| `npm run dev:api`        | API in watch mode (`tsx`)                               |
+| `npm run dev:web`        | Next.js dev server on port 3000                         |
+| `npm run dev:ai`         | FastAPI dev server on port 8000 (needs the venv active) |
+| `npm run lint:ai`        | ruff lint + format check for the Python service         |
+| `npm run typecheck:ai`   | mypy for the Python service                             |
+| `npm run test:ai`        | pytest for the Python service                           |
+| `npm run verify:ai`      | lint + typecheck + test for the Python service          |
+| `npm run clean`          | Removes build output                                    |
+
+`npm run verify` covers the TypeScript stack. `npm run verify:ai` covers the Python
+service and requires its virtual environment to be active.
 
 ---
 
 ## Configuration
 
-All configuration is supplied through environment variables. **No secret is committed to this
-repository.** The expected variable names are listed below; values live in your local `.env` file
-(git-ignored) and in the deployment platform's secret store.
+All configuration is environment-driven and validated at boot. **No secret is committed to
+this repository.**
 
-| Variable | Purpose |
-|---|---|
-| `GOOGLE_CLIENT_ID` | Google OAuth client identifier (not a secret, still env-provided) |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret — **never commit** |
-| `GOOGLE_REDIRECT_URI` | OAuth callback URL |
-| `DATABASE_URL` | Database connection string |
-| `STORAGE_ROOT` | Root path for local storage (quarantine + permanent) |
-| `AI_PROVIDER` | AI provider identifier (`gemini`, `anthropic`, …) |
-| `AI_API_KEY` | AI provider API key — **never commit** |
-| `WHATSAPP_TOKEN` | WhatsApp Cloud API token — **never commit** |
-| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp sender number identifier |
+```bash
+cp .env.example .env    # then fill in local values
+```
 
-Copy `.env.example` to `.env` once it exists. `.env` and `.env.*` are git-ignored;
-`.env.example` and `.env.*.example` are tracked.
+See [`.env.example`](./.env.example) for the full variable surface, and
+[ADR-0008](./docs/adr/0008-configuration-and-secrets.md) for the rules.
 
----
-
-## Security & secret handling
-
-### Rules
-
-1. **Never commit a credential.** Everything sensitive is environment-provided.
-2. **Never print a credential.** Scanner output is always redacted (`--redact`).
-3. **Never stage a credential file.** OAuth client secret JSON, service-account JSON, `.env`
-   files, key material, and package-manager credential stores are git-ignored.
-4. **Rotate anything that was ever committed.** Git history preserves secrets; removal from the
-   working tree is not enough.
+| Rule                                    | Why                                                              |
+| --------------------------------------- | ---------------------------------------------------------------- |
+| Never commit a credential               | `AGENTS.md` §9; enforced by `.gitignore` and the pre-commit hook |
+| Never print a credential                | Scanner output is always redacted                                |
+| Never stage a credential file           | The OAuth client secret JSON is ignored and untracked            |
+| `NEXT_PUBLIC_*` is public               | It is shipped in the browser bundle — never put a secret in it   |
+| `--dart-define` is public               | Anything in a mobile binary is readable by the device owner      |
+| Rotate anything that was ever committed | Git history preserves secrets                                    |
 
 ### Scanning in place
 
-| Where | What | How |
-|---|---|---|
-| Local pre-commit hook | Staged changes | `gitleaks git --staged --redact` |
-| Local manual scan | Working tree | `gitleaks dir . --redact` |
-| Local manual scan | Full history | `gitleaks git . --redact` |
-| CI | Every push and pull request | [`.github/workflows/secret-scan.yml`](./.github/workflows/secret-scan.yml) |
-| CI | Credential-like files tracked | `tracked-file-guard` job in the same workflow |
+| Where           | What                          | How                                                                        |
+| --------------- | ----------------------------- | -------------------------------------------------------------------------- |
+| Pre-commit hook | Staged changes                | `gitleaks git --staged --redact`                                           |
+| Local           | Working tree                  | `gitleaks dir . --redact`                                                  |
+| Local           | Full history                  | `gitleaks git . --redact`                                                  |
+| CI              | Every push and PR             | [`.github/workflows/secret-scan.yml`](./.github/workflows/secret-scan.yml) |
+| CI              | Credential-like files tracked | `tracked-file-guard` job in the same workflow                              |
 
-Configuration: [`.gitleaks.toml`](./.gitleaks.toml) (default rule set plus Google OAuth / API key /
-private key rules).
+Configuration: [`.gitleaks.toml`](./.gitleaks.toml). The local hook is enabled via
+`git config core.hooksPath .githooks` and skips with a warning if `gitleaks` is not on
+`PATH`; CI enforces it unconditionally.
 
-### Local hook setup
-
-The repository uses a custom hooks path:
-
-```bash
-git config core.hooksPath .githooks
-```
-
-The hook skips gracefully with a warning if `gitleaks` is not on `PATH`; CI remains the
-backstop. Point the hook at a specific binary with `GITLEAKS_BIN=/path/to/gitleaks`.
+Enable GitHub's native **secret scanning and push protection** once the repository is
+hosted on GitHub (Settings → Code security and safety → Secret protection). That is a
+repository-admin setting and cannot be configured from a file here.
 
 ### Known outstanding item
 
-A Google OAuth client secret JSON exists **untracked** in the working tree. It is excluded from
-git by `.gitignore` and is never staged or committed. Because it was previously present in a
+A Google OAuth client secret JSON exists **untracked** in the working tree. It is excluded
+from git and is never staged or committed. Because it was previously present in a
 plaintext file on disk, it must be **rotated in Google Cloud** and the local file deleted —
 tracked as Phase 1B task 1.1 in [`docs/BUILD_PLAN.md`](./docs/BUILD_PLAN.md).
-
-Enabling GitHub's native **secret scanning and push protection** requires repository-admin
-settings (Settings → Code security and safety → Secret protection) and cannot be configured from
-a file in this repository. Do this once the repository is hosted on GitHub.
 
 ---
 
 ## Development workflow
 
 - Follow [`AGENTS.md`](./AGENTS.md) — it holds the architecture and the product rules.
-- Check [`docs/BUILD_PLAN.md`](./docs/BUILD_PLAN.md) before starting work; do not implement ahead of
-  the current phase.
-- Hard-to-reverse decisions (stack, database, AI provider, storage backend) are recorded as ADRs
-  under `docs/adr/`.
-- Formatting is defined by [`.editorconfig`](./.editorconfig); line endings are normalized by
+- Check [`docs/BUILD_PLAN.md`](./docs/BUILD_PLAN.md) before starting work; do not implement
+  ahead of the current phase.
+- Hard-to-reverse decisions are recorded as ADRs under `docs/adr/`. New decisions get a new
+  ADR; existing ones are never edited in place.
+- Formatting is defined by [`.editorconfig`](./.editorconfig) and
+  [`.prettierrc.json`](./.prettierrc.json); line endings are normalized by
   [`.gitattributes`](./.gitattributes).
 
 ---
@@ -198,4 +239,4 @@ a file in this repository. Do this once the repository is hosted on GitHub.
 
 Proprietary — all rights reserved.
 
-<!-- Replace with the actual license once one is chosen (BUILD_PLAN Phase 1B). -->
+<!-- Replace with the actual license once one is chosen (BUILD_PLAN Phase 1C). -->
