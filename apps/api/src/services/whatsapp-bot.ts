@@ -12,12 +12,177 @@ import { listVisibleTimetable, resolveCurrentAndNextClass } from "./timetable.js
 
 export interface WhatsAppOutboundAdapter {
   sendText(toE164: string, body: string): Promise<{ delivered: boolean }>;
+  downloadMedia?(mediaId: string): Promise<{ bytes: Buffer; mimeType: string } | null>;
 }
 
 export class NoopWhatsAppOutboundAdapter implements WhatsAppOutboundAdapter {
   async sendText(): Promise<{ delivered: boolean }> {
     return { delivered: false };
   }
+}
+
+export class MetaWhatsAppOutboundAdapter implements WhatsAppOutboundAdapter {
+  private readonly accessToken: string;
+  private readonly phoneNumberId: string;
+  private readonly graphBaseUrl: string;
+
+  constructor(options: {
+    readonly accessToken: string;
+    readonly phoneNumberId: string;
+    readonly graphBaseUrl?: string;
+  }) {
+    this.accessToken = options.accessToken;
+    this.phoneNumberId = options.phoneNumberId;
+    this.graphBaseUrl = options.graphBaseUrl ?? "https://graph.facebook.com/v21.0";
+  }
+
+  async sendText(toE164: string, body: string): Promise<{ delivered: boolean }> {
+    try {
+      const toDigits = toE164.replace(/[^\d]/g, "");
+      const res = await fetch(`${this.graphBaseUrl}/${this.phoneNumberId}/messages`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to: toDigits,
+          type: "text",
+          text: { body },
+        }),
+      });
+      return { delivered: res.ok };
+    } catch {
+      return { delivered: false };
+    }
+  }
+
+  async downloadMedia(mediaId: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
+    try {
+      const metaRes = await fetch(`${this.graphBaseUrl}/${encodeURIComponent(mediaId)}`, {
+        headers: { Authorization: `Bearer ${this.accessToken}` },
+      });
+      if (!metaRes.ok) return null;
+      const metaJson = (await metaRes.json()) as { url?: string; mime_type?: string };
+      if (!metaJson.url) return null;
+
+      const mediaRes = await fetch(metaJson.url, {
+        headers: { Authorization: `Bearer ${this.accessToken}` },
+      });
+      if (!mediaRes.ok) return null;
+      const bytes = Buffer.from(await mediaRes.arrayBuffer());
+      return {
+        bytes,
+        mimeType: metaJson.mime_type ?? "application/octet-stream",
+      };
+    } catch {
+      return null;
+    }
+  }
+}
+
+export type ParsedWhatsAppIntent =
+  | { readonly kind: "timetable" }
+  | { readonly kind: "events" }
+  | { readonly kind: "notify_student"; readonly query: string; readonly message: string }
+  | { readonly kind: "announce_semester"; readonly semesterQuery: string; readonly message: string }
+  | {
+      readonly kind: "schedule_event";
+      readonly eventType: "hackathon" | "workshop" | "seminar" | "exam" | "academic";
+      readonly title: string;
+      readonly dateIso: string;
+    }
+  | { readonly kind: "help" };
+
+/**
+ * Parses both explicit commands and natural-language requests for timetable,
+ * events, named-student instructions, semester announcements, and event creation.
+ */
+export function parseNaturalLanguageIntent(rawText: string): ParsedWhatsAppIntent {
+  const text = rawText.trim();
+  const lower = text.toLowerCase();
+
+  if (
+    lower === "/timetable" ||
+    lower === "timetable" ||
+    /\b(next\s+class|current\s+class|today'?s?\s+(?:classes|schedule|timetable)|show\s+(?:my\s+)?timetable)\b/i.test(
+      text,
+    )
+  ) {
+    return { kind: "timetable" };
+  }
+
+  if (
+    lower === "/events" ||
+    lower === "events" ||
+    /\b(upcoming\s+events?|any\s+(?:events|hackathons|workshops|exams)|event\s+schedule)\b/i.test(
+      text,
+    )
+  ) {
+    return { kind: "events" };
+  }
+
+  // Explicit or natural-language named-student instruction
+  const explicitNotify = /^notify\s+student\s+([^:]+):\s*(.+)$/i.exec(text);
+  if (explicitNotify) {
+    return {
+      kind: "notify_student",
+      query: explicitNotify[1]!.trim(),
+      message: explicitNotify[2]!.trim(),
+    };
+  }
+  const nlNotify = /^(?:tell|inform|remind|message)\s+(?:student\s+)?([A-Za-z0-9.\- ]{2,40}?)\s+(?:to|that|about)\s+(.+)$/i.exec(
+    text,
+  );
+  if (nlNotify && !/\b(semester|sem|all\s+students)\b/i.test(nlNotify[1]!)) {
+    return {
+      kind: "notify_student",
+      query: nlNotify[1]!.trim(),
+      message: nlNotify[2]!.trim(),
+    };
+  }
+
+  // Explicit or natural-language semester announcement
+  const explicitAnnounce = /^announce\s+semester\s+([^:]+):\s*(.+)$/i.exec(text);
+  if (explicitAnnounce) {
+    return {
+      kind: "announce_semester",
+      semesterQuery: explicitAnnounce[1]!.trim(),
+      message: explicitAnnounce[2]!.trim(),
+    };
+  }
+  const nlAnnounce = /^(?:announce\s+to|inform\s+all|tell)\s+(?:semester|sem)\s+([A-Za-z0-9\-_]+)(?:\s+students)?(?:\s+(?:that|:))?\s+(.+)$/i.exec(
+    text,
+  );
+  if (nlAnnounce) {
+    return {
+      kind: "announce_semester",
+      semesterQuery: nlAnnounce[1]!.trim(),
+      message: nlAnnounce[2]!.trim(),
+    };
+  }
+
+  // Natural-language event scheduling: "Schedule hackathon Winter Jam on 2026-12-20"
+  const eventMatch = /^(?:schedule|create|add)\s+(hackathon|workshop|seminar|exam|event)\s+(.+?)\s+on\s+(\d{4}-\d{2}-\d{2})(?:\s+at\s+(\d{1,2}:\d{2}))?/i.exec(
+    text,
+  );
+  if (eventMatch) {
+    const rawKind = eventMatch[1]!.toLowerCase();
+    const eventType =
+      rawKind === "event"
+        ? "academic"
+        : (rawKind as "hackathon" | "workshop" | "seminar" | "exam");
+    const timePart = eventMatch[4] ? `${eventMatch[4].padStart(5, "0")}:00.000Z` : "09:00:00.000Z";
+    return {
+      kind: "schedule_event",
+      eventType,
+      title: eventMatch[2]!.trim(),
+      dateIso: `${eventMatch[3]}T${timePart}`,
+    };
+  }
+
+  return { kind: "help" };
 }
 
 export interface IncomingWhatsAppMessage {
@@ -38,6 +203,7 @@ export interface WhatsAppBotResult {
     | "unverified_rejected"
     | "timetable"
     | "events"
+    | "event_created"
     | "file_ingested"
     | "student_notified"
     | "ambiguous_student"

@@ -56,6 +56,9 @@ paths = [
   '''(^|/)build/''',
   '''(^|/)coverage/''',
   '''(^|/)\.git/''',
+  # The template holds variable names with empty/placeholder values only.
+  # A real .env is ignored by git and is never allowlisted.
+  '''(^|/)\.env\.example$''',
 ]
 regexes = [
   # Placeholder values used in .env.example and documentation.
