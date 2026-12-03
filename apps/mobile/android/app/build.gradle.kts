@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "edu.smartcampus.smartcampus_mobile"
     compileSdk = flutter.compileSdkVersion
-    // Pure Dart/Kotlin dependencies; no custom C/C++ NDK build required.
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
