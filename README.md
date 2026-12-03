@@ -5,10 +5,12 @@
 SmartCampus AI serves one institution through three surfaces — **Web**, **Mobile**, and
 **WhatsApp** — all backed by a **single backend and a single database**.
 
-> ### Status: greenfield — Phase 1C complete (database + access control)
+> ### Status: greenfield — Phase 1D complete (storage + API foundation)
 >
 > The monorepo, shared tooling, architecture decisions, **PostgreSQL schema with
-> migrations**, and the **server-side RBAC layer** are in place. **No product
+> migrations**, the **server-side RBAC layer**, the **storage layer with its
+> quarantine/permanent separation**, and the **API foundation** (request IDs,
+> validation, pagination, structured logging, CI) are in place. **No product
 > feature is implemented yet** — the services contain a health probe and nothing
 > else. Next up is **Phase 2** (Google OAuth, sessions, role assignment) and
 > **Phase 3** (academic core).
@@ -88,7 +90,7 @@ smartcampus-ai/
 │   ├── config/         @smartcampus/config   Validated environment configuration
 │   ├── auth/           @smartcampus/auth     Auth types + the permission policy (RBAC matrix)
 │   ├── database/       @smartcampus/database Prisma schema, migrations, seeds, scope-aware queries
-│   ├── storage/        @smartcampus/storage  Storage adapter seam (quarantine vs permanent)
+│   ├── storage/        @smartcampus/storage  Storage adapters (quarantine vs permanent) + the promotion gate
 │   └── ingest/         @smartcampus/ingest   Validation / extraction / AI adapter seams
 ├── services/
 │   └── ai/                                  Python FastAPI AI understanding service
@@ -119,8 +121,11 @@ repository itself: `prisma dev` for development, and a disposable real
 PostgreSQL for the database-backed tests. See
 [ADR-0010](./docs/adr/0010-postgresql-and-prisma.md).
 
-Storage backend, OCR engine, and AI provider are still open decisions — see
-[`docs/adr/README.md`](./docs/adr/README.md#open-decisions-no-adr-yet).
+The OCR engine and the AI provider are still open decisions — see
+[`docs/adr/README.md`](./docs/adr/README.md#open-decisions-no-adr-yet). The storage
+backend is decided: a local-filesystem adapter in development, an
+S3-compatible adapter in production
+([ADR-0012](./docs/adr/0012-storage-backends.md)).
 
 ---
 
@@ -158,6 +163,25 @@ npm run db:migrate                             # applies it
 database, and the local server keeps a single store for all database names
 ([ADR-0010](./docs/adr/0010-postgresql-and-prisma.md)).
 
+### File storage
+
+The storage layer has two zones that never overlap: **quarantine** (temporary)
+and **permanent**. There is no API call that writes into the permanent zone —
+a file is promoted only by an explicit **accepted** processing result
+([ADR-0012](./docs/adr/0012-storage-backends.md)).
+
+```bash
+# development: two directories under ./var/storage
+STORAGE_DRIVER=local
+STORAGE_QUARANTINE_DIR=./var/storage/quarantine
+STORAGE_PERMANENT_DIR=./var/storage/permanent
+```
+
+Set `STORAGE_DRIVER=s3` to use an S3-compatible bucket instead; the two
+zones become the `quarantine/` and `permanent/` key prefixes. The credentials
+are read by the S3 client itself and are never part of the parsed
+configuration.
+
 ### AI service (Python)
 
 ```bash
@@ -192,6 +216,7 @@ Run from the repository root:
 | `npm run format:check`   | Prettier check (used by `verify`)                       |
 | `npm test`               | Node test-runner tests across the workspaces            |
 | `npm run verify`         | `format:check` → `lint` → `typecheck` → `test`          |
+| `npm run verify:ci`      | The same gates, in the order the CI workflow runs them  |
 | `npm run dev:api`        | API in watch mode (`tsx`)                               |
 | `npm run dev:web`        | Next.js dev server on port 3000                         |
 | `npm run dev:ai`         | FastAPI dev server on port 8000 (needs the venv active) |
@@ -220,6 +245,22 @@ Run from the repository root:
 `npm run verify` covers the TypeScript stack. `npm run verify:ai` covers the Python
 service and requires its virtual environment to be active. `npm run test:db` needs no
 running database — it starts its own.
+
+---
+
+## Continuous integration
+
+[` .github/workflows/ci.yml`](./.github/workflows/ci.yml) runs on every push and pull
+request:
+
+| Job        | What it runs                                                                           |
+| ---------- | -------------------------------------------------------------------------------------- |
+| `node`     | `format:check` → `lint` → `typecheck` → `test` (the same gates as `npm run verify:ci`) |
+| `database` | `npm run test:db` — the database-backed tests against a disposable PostgreSQL          |
+| `ai`       | ruff, mypy, and pytest for the Python service                                          |
+
+The secret scan runs in its own workflow
+([`secret-scan.yml`](./.github/workflows/secret-scan.yml)).
 
 ---
 

@@ -1,0 +1,114 @@
+name: CI
+
+# Lint, typecheck, and test every push and pull request.
+#
+# The gates mirror the local ones (`npm run verify`), so a red build here
+# means the same thing as a red build on a laptop:
+#
+#   - format  — Prettier
+#   - lint    — ESLint
+#   - typecheck — tsc (this also builds the packages, because the workspace
+#                 packages are consumed through their build output)
+#   - test    — the Node test runner
+#
+# The database-backed tests run in their own job: they need a real
+# PostgreSQL, and they must not be able to slow the other gates down.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: Lint, typecheck, and test (TypeScript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check the formatting
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck:solution
+
+      - name: Test
+        run: npm test
+
+  database:
+    name: Database-backed tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The script starts its own disposable PostgreSQL, applies the
+      # migrations to a uniquely named database, runs the tests against it,
+      # and drops it again. Nothing of it survives the job.
+      - name: Run the database-backed tests
+        run: npm run test:db
+
+  ai:
+    name: Lint, typecheck, and test (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/ai
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      - name: Lint
+        run: uv run ruff check . && uv run ruff format --check .
+
+      - name: Typecheck
+        run: uv run mypy app
+
+      - name: Test
+        run: uv run pytest -q

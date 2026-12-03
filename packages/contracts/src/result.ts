@@ -12,6 +12,7 @@ export const ERROR_CODES = [
   "FORBIDDEN",
   "NOT_FOUND",
   "CONFLICT",
+  "UNPROCESSABLE_ENTITY",
   "UNSUPPORTED_MEDIA_TYPE",
   "VALIDATION_FAILED",
   "RATE_LIMITED",
@@ -35,6 +36,13 @@ export interface ApiSuccess<TData> {
 export interface ApiFailure {
   readonly ok: false;
   readonly error: ApiError;
+  /**
+   * The identifier of the request that failed.
+   *
+   * It is echoed in the `x-request-id` header as well, so a user can quote
+   * it in a bug report and the backend can find the matching log line.
+   */
+  readonly requestId?: string;
 }
 
 export type ApiResult<TData> = ApiSuccess<TData> | ApiFailure;
@@ -43,8 +51,12 @@ export function success<TData>(data: TData): ApiSuccess<TData> {
   return { ok: true, data };
 }
 
-export function failure(code: ErrorCode, message: string, details?: unknown): ApiFailure {
-  return details === undefined
-    ? { ok: false, error: { code, message } }
-    : { ok: false, error: { code, message, details } };
+export function failure(
+  code: ErrorCode,
+  message: string,
+  details?: unknown,
+  requestId?: string,
+): ApiFailure {
+  const error: ApiError = details === undefined ? { code, message } : { code, message, details };
+  return requestId === undefined ? { ok: false, error } : { ok: false, error, requestId };
 }

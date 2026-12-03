@@ -11,6 +11,7 @@ import { z } from "zod";
 
 const nodeEnvSchema = z.enum(["development", "test", "production"]);
 const logLevelSchema = z.enum(["debug", "info", "warn", "error"]);
+const storageDriverSchema = z.enum(["local", "s3"]);
 
 export const envSchema = z.object({
   NODE_ENV: nodeEnvSchema.default("development"),
@@ -19,12 +20,28 @@ export const envSchema = z.object({
   API_HOST: z.string().min(1).default("127.0.0.1"),
   API_PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
   WEB_ORIGIN: z.url().default("http://localhost:3000"),
+  /** Header that carries the request ID in and out. */
+  API_REQUEST_ID_HEADER: z.string().min(1).default("x-request-id"),
+  /** Largest accepted JSON body, in bytes. */
+  API_BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(1_048_576),
 
   STORAGE_ROOT: z.string().min(1).default("./var/storage"),
   STORAGE_QUARANTINE_DIR: z.string().min(1).default("./var/storage/quarantine"),
   STORAGE_PERMANENT_DIR: z.string().min(1).default("./var/storage/permanent"),
   STORAGE_TEMP_TTL_HOURS: z.coerce.number().int().positive().default(24),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(26_214_400),
+  /** Which storage adapter is used. `local` is the development default. */
+  STORAGE_DRIVER: storageDriverSchema.default("local"),
+  /** Bucket (and optional prefix) of the S3-compatible store. */
+  STORAGE_S3_BUCKET: z.string().min(1).default("smartcampus"),
+  STORAGE_S3_REGION: z.string().min(1).default("us-east-1"),
+  STORAGE_S3_ENDPOINT: z.string().min(1).optional(),
+  STORAGE_S3_FORCE_PATH_STYLE: z.stringbool().default(true),
+
+  /** Default number of items per page. */
+  PAGINATION_DEFAULT_PAGE_SIZE: z.coerce.number().int().positive().max(200).default(20),
+  /** Largest number of items a client may ask for. */
+  PAGINATION_MAX_PAGE_SIZE: z.coerce.number().int().positive().max(500).default(100),
 
   AI_SERVICE_URL: z.url().default("http://127.0.0.1:8000"),
   AI_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(60),

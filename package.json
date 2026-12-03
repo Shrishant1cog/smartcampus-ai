@@ -48,6 +48,7 @@
     "typecheck:ai": "npm --prefix services/ai run typecheck",
     "typecheck:solution": "npm run db:generate && tsc -b tsconfig.json --force --pretty",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test",
+    "verify:ci": "npm run format:check && npm run lint && npm run typecheck:solution && npm test",
     "verify:ai": "npm run lint:ai && npm run typecheck:ai && npm run test:ai"
   },
   "devDependencies": {

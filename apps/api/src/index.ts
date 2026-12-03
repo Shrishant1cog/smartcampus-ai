@@ -1,4 +1,4 @@
-import { loadEnv } from "@smartcampus/config";
+import { loadConfig } from "@smartcampus/config";
 import { createApp } from "./app.js";
 import { createLogger } from "./lib/logger.js";
 
@@ -6,21 +6,25 @@ const SERVICE_NAME = "api";
 const VERSION = "0.1.0";
 
 function main(): void {
-  const env = loadEnv();
-  const logger = createLogger(SERVICE_NAME, env.LOG_LEVEL);
+  // The whole configuration is read and validated once, here. Nothing else
+  // in the process touches `process.env` (AGENTS.md §9).
+  const config = loadConfig();
+  const logger = createLogger(SERVICE_NAME, config.logLevel);
 
   const app = createApp({
     serviceName: SERVICE_NAME,
     version: VERSION,
-    webOrigin: env.WEB_ORIGIN,
-    logLevel: env.LOG_LEVEL,
+    webOrigin: config.api.webOrigin,
+    logLevel: config.logLevel,
+    requestIdHeader: config.api.requestIdHeader,
+    bodyLimitBytes: config.api.bodyLimitBytes,
   });
 
-  const server = app.listen(env.API_PORT, env.API_HOST, () => {
+  const server = app.listen(config.api.port, config.api.host, () => {
     logger.info("api listening", {
-      host: env.API_HOST,
-      port: env.API_PORT,
-      nodeEnv: env.NODE_ENV,
+      host: config.api.host,
+      port: config.api.port,
+      nodeEnv: config.nodeEnv,
     });
   });
 

@@ -9,24 +9,25 @@ sharing a single backend and a single database.
 Core capabilities: timetable and class scheduling, notes/resources library, academic events and
 calendar, role-scoped administration, and AI-assisted ingestion of uploaded documents.
 
-## 2. Current repository state (verified 2026-12-03, after Phase 1C)
+## 2. Current repository state (verified 2026-12-03, after Phase 1D)
 
 The monorepo foundation is in place. There is **still no product feature code**.
 
-| Area                                | State                                                                                                                                                                                                       |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Frontend                            | `apps/web` — Next.js 16 placeholder shell. No product screen.                                                                                                                                               |
-| Backend / API                       | `apps/api` — Express 5 skeleton with `GET /health`, the shared failure envelope, the `requireCapability` authorization middleware, and scoped accessors for notes, events, and timetable. No product route. |
-| AI service                          | `services/ai` — Python FastAPI skeleton with `GET /health`. No provider wired up, no analysis endpoint.                                                                                                     |
-| Mobile client                       | `apps/mobile` — Flutter placeholder shell. Flutter SDK not installed; platform folders not generated.                                                                                                       |
-| Shared packages                     | `packages/{contracts,config,auth,storage,ingest,database}` — contracts, config, the RBAC policy, adapter seams, and the Prisma data layer. No domain services yet.                                          |
-| Database / schema / migrations      | PostgreSQL + Prisma 7.10.1 (`packages/database`): full relational schema, one applied migration, role/colour-slot seeds, and a demo seed. ADR-0010.                                                         |
-| Dependencies / manifests / lockfile | npm workspaces + `package-lock.json`; `services/ai` has a `pyproject.toml`; `apps/mobile` has a `pubspec.yaml`.                                                                                             |
-| API surface                         | `GET /health` on the API and on the AI service, plus the shared `ApiResult` envelope in `packages/contracts`.                                                                                               |
-| Tests                               | 56 Node tests (config, auth, API, RBAC policy, scope translation) + 19 database-backed tests against a real PostgreSQL, and 2 Python tests (AI service). Flutter tests written but not run.                 |
-| CI, Docker, README, docs            | README, `docs/BUILD_PLAN.md`, `docs/adr/` (11 ADRs), and a CI **secret-scan** workflow present. No application CI, no Docker.                                                                               |
-| Source control                      | Git on `main`, with a local pre-commit secret-scan hook.                                                                                                                                                    |
-| Credential file                     | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a plaintext Google OAuth secret present on disk, **git-ignored and untracked** since Phase 1A. Rotation and deletion are outstanding.      |
+| Area                                | State                                                                                                                                                                                                                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend                            | `apps/web` — Next.js 16 placeholder shell. No product screen.                                                                                                                                                                                                                      |
+| Backend / API                       | `apps/api` — Express 5 skeleton with `GET /health`, the shared failure envelope, request IDs, input validation, pagination, structured request logging, the `requireCapability` authorization middleware, and scoped accessors for notes, events, and timetable. No product route. |
+| AI service                          | `services/ai` — Python FastAPI skeleton with `GET /health`. No provider wired up, no analysis endpoint.                                                                                                                                                                            |
+| Mobile client                       | `apps/mobile` — Flutter placeholder shell. Flutter SDK not installed; platform folders not generated.                                                                                                                                                                              |
+| Shared packages                     | `packages/{contracts,config,auth,storage,ingest,database}` — contracts, the centralized configuration, the RBAC policy, the storage adapters, adapter seams, and the Prisma data layer. No domain services yet.                                                                    |
+| Database / schema / migrations      | PostgreSQL + Prisma 7.10.1 (`packages/database`): full relational schema, one applied migration, role/colour-slot seeds, and a demo seed. ADR-0010.                                                                                                                                |
+| Storage                             | `packages/storage` — one `StorageAdapter` port with **no write path into permanent storage**; a local-filesystem adapter (two directories) and an S3-compatible adapter (two key prefixes), both held to the same contract tests. ADR-0012.                                        |
+| Dependencies / manifests / lockfile | npm workspaces + `package-lock.json`; `services/ai` has a `pyproject.toml`; `apps/mobile` has a `pubspec.yaml`.                                                                                                                                                                    |
+| API surface                         | `GET /health` on the API and on the AI service, plus the shared `ApiResult` envelope in `packages/contracts`.                                                                                                                                                                      |
+| Tests                               | 129 Node tests (config, contracts, auth, API, RBAC policy, scope translation, storage) + 19 database-backed tests against a real PostgreSQL, and 2 Python tests (AI service). Flutter tests written but not run.                                                                   |
+| CI, Docker, README, docs            | README, `docs/BUILD_PLAN.md`, `docs/adr/` (12 ADRs), a CI workflow (lint, typecheck, tests, database tests, Python gates), and a CI **secret-scan** workflow present. No Docker.                                                                                                   |
+| Source control                      | Git on `main`, with a local pre-commit secret-scan hook.                                                                                                                                                                                                                           |
+| Credential file                     | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a plaintext Google OAuth secret present on disk, **git-ignored and untracked** since Phase 1A. Rotation and deletion are outstanding.                                                                             |
 
 Rules for agents working in this repo today:
 
@@ -116,7 +117,27 @@ services and never re-implements a rule.
   database with a demo institution. `npm run test:db` runs the database-backed
   tests against a disposable, isolated database and throws it away afterwards.
 
-### 3.1 Non-negotiable architecture rules
+### 3.1 The storage layer (Phase 1D)
+
+- **Storage lives in `packages/storage`** (ADR-0012). One `StorageAdapter` port, two
+  adapters: a local-filesystem adapter (two directories) and an S3-compatible adapter
+  (one bucket, two key prefixes). The S3 client is a small port of its own, so the
+  package has no hard dependency on the AWS SDK.
+- **There is no write path into permanent storage.** The `StorageAdapter` has no
+  `writePermanent`. The only way into the permanent zone is `promote`, and it refuses
+  to act without an explicit **accepted** processing result. A rejected decision deletes
+  the quarantined copy and throws — the permanent zone is never touched.
+- **The zones are physically separate.** The local adapter refuses a configuration in
+  which one root contains the other; the S3 adapter uses the prefixes `quarantine/` and
+  `permanent/`. A temporary path can never be a permanent path.
+- **Promotion verifies the content.** When the accepted result carries a checksum, the
+  adapter checks it: the file that was validated must be the file that is stored.
+- **Cleanup only sweeps the quarantine.** `cleanupExpired` deletes the quarantined
+  objects that outlived `STORAGE_TEMP_TTL_HOURS`; it never deletes a permanent file.
+- **Both adapters answer to the same contract tests** (`packages/storage/src/storage.test.ts`),
+  so a new backend cannot be weaker than the one before it.
+
+### 3.2 Non-negotiable architecture rules
 
 1. **One backend, one database.** Web, mobile, and WhatsApp are thin clients over the same API.
    No client reads or writes the database directly. WhatsApp and mobile never re-implement
