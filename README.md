@@ -5,15 +5,15 @@
 SmartCampus AI serves one institution through three surfaces — **Web**, **Mobile**, and
 **WhatsApp** — all backed by a **single backend and a single database**.
 
-> ### Status: greenfield — Phase 1D complete (storage + API foundation)
+> ### Status: integrated monorepo — Phases 1–8 implemented
 >
-> The monorepo, shared tooling, architecture decisions, **PostgreSQL schema with
-> migrations**, the **server-side RBAC layer**, the **storage layer with its
-> quarantine/permanent separation**, and the **API foundation** (request IDs,
-> validation, pagination, structured logging, CI) are in place. **No product
-> feature is implemented yet** — the services contain a health probe and nothing
-> else. Next up is **Phase 2** (Google OAuth, sessions, role assignment) and
-> **Phase 3** (academic core).
+> The repository now carries the **complete integrated project**: the monorepo and
+> shared tooling, the PostgreSQL schema with its six migrations, the server-side
+> RBAC layer, the quarantine → validate → AI → promote ingestion pipeline, the
+> academic core, the file library, the event calendar with backend-owned expiry,
+> notifications, the timetable and its AI-assisted extraction, the WhatsApp bot,
+> and the Next.js web client for each of those surfaces. The Flutter client is a
+> placeholder shell; the desktop client is not started yet.
 >
 > - Architecture and product rules → [`AGENTS.md`](./AGENTS.md)
 > - Phases, dependencies and status → [`docs/BUILD_PLAN.md`](./docs/BUILD_PLAN.md)
@@ -61,6 +61,24 @@ Full detail: [`AGENTS.md`](./AGENTS.md).
 
 ---
 
+## Main features
+
+| Area                      | What it does                                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Google sign-in & sessions | Server-side PKCE OAuth for web and mobile, hashed sessions, CSRF protection for cookie auth, revocation, and server-verified role resolution.                |
+| Onboarding & approvals    | Student registration against the institution catalog, teacher access requests, and a scoped approval queue for HODs and Admins.                              |
+| Academic core             | Branches, semesters, sections, subjects with stable server-owned colour slots, enrollments, and teacher assignments.                                         |
+| Timetable                 | Conflict-checked scheduling, current/next class resolution, versioned timetable imports, and AI-assisted draft extraction — **no room numbers** in payloads. |
+| File intelligence         | Upload to quarantine → magic-byte validation → extraction/OCR → AI analysis → acceptance gate → promote. Rejects are deleted and explained.                  |
+| Academic file library     | Notes and resources with search, relevance by enrollment, bookmarks, version history, and scoped metadata corrections.                                       |
+| Events & calendar         | Event lifecycle (create, postpone, cancel) with notifications; **expiry is computed by the backend**, and expired events stay out of dashboards.             |
+| Notifications             | Per-user notifications driven by approvals, event changes, and timetable updates.                                                                            |
+| WhatsApp channel          | OTP-based phone linking, a webhook-driven bot for timetable and academic queries, and unambiguous student targeting.                                         |
+| Admin console             | User administration, role assignment, and HOD branch authorization.                                                                                          |
+| AI review queue           | Low-confidence uploads are routed to HOD/Admin review instead of being silently accepted or discarded.                                                       |
+
+---
+
 ## Stack
 
 | Layer         | Technology                                        | Location            |
@@ -103,6 +121,26 @@ smartcampus-ai/
 ├── eslint.config.mjs                        Single ESLint flat config
 └── .prettierrc.json                         Single Prettier config
 ```
+
+---
+
+## Branch strategy
+
+| Branch    | Purpose                                                    | State                                            |
+| --------- | ---------------------------------------------------------- | ------------------------------------------------ |
+| `main`    | The complete integrated project. Every surface lives here. | Default branch. Integration target for all work. |
+| `web`     | Website development (Next.js client).                      | Contains the same complete monorepo as `main`.   |
+| `app`     | Flutter Android development.                               | Contains the same complete monorepo as `main`.   |
+| `desktop` | Desktop application development.                           | Contains the same complete monorepo as `main`.   |
+
+All four branches start from the same integrated monorepo so each platform team
+works against one backend, one database, and one shared contract package.
+
+- `main` is the default branch and the only integration point. Branch-specific work
+  is merged back into `main` once it passes the gates below.
+- Never force-push a shared branch, and never rewrite published history.
+- Every change reaches `main` through a pull request (see
+  [`CONTRIBUTING.md`](./CONTRIBUTING.md)).
 
 ---
 
@@ -245,6 +283,32 @@ Run from the repository root:
 `npm run verify` covers the TypeScript stack. `npm run verify:ai` covers the Python
 service and requires its virtual environment to be active. `npm run test:db` needs no
 running database — it starts its own.
+
+---
+
+## Testing
+
+| Gate              | Command                                                 | What it proves                                                                                 |
+| ----------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Everything (CI)   | `npm run verify:ci`                                     | Formatting, lint, the TS solution type-check, and the Node test suites.                        |
+| Node unit tests   | `npm test`                                              | Contracts, config, RBAC policy, storage contract, ingestion gate, API middleware.              |
+| Database tests    | `npm run test:db`                                       | Real PostgreSQL: migrations, scoped queries, auth sessions, and every phase's API integration. |
+| Python AI service | `npm run verify:ai`                                     | ruff (lint + format), mypy, and pytest. Activate `services/ai/.venv` first.                    |
+| Production build  | `npm run build`                                         | `tsc -b` over the solution plus a full Next.js production build with type checking.            |
+| Secrets           | `gitleaks git . --redact` and `gitleaks dir . --redact` | No credential exists in history or in the working tree.                                        |
+
+Run all of them before opening a pull request:
+
+```bash
+npm run verify:ci
+npm run test:db
+npm run build
+npm run verify:ai   # with services/ai/.venv active
+```
+
+The database-backed tests are skipped by `npm test` and only run under
+`npm run test:db`, which starts a disposable PostgreSQL, applies every migration,
+runs the suites, and destroys the database afterwards.
 
 ---
 
