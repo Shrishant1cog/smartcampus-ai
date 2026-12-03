@@ -1,0 +1,65 @@
+# =============================================================================
+# SmartCampus AI — gitleaks configuration
+#
+# Extends the built-in gitleaks rule set with rules for the credential shapes
+# this project actually handles (Google OAuth, cloud provider keys).
+#
+# Usage:
+#   gitleaks git .                      # scan git history
+#   gitleaks git --staged --redact      # scan staged changes (pre-commit hook)
+#   gitleaks dir .                      # scan the working tree
+#
+# Findings are ALWAYS redacted in local runs and CI so a detected secret is
+# never echoed to a terminal, log, or build output.
+# =============================================================================
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "google-oauth-client-secret"
+description = "Google OAuth client secret (GOCSPX- prefix)"
+regex = '''GOCSPX-[A-Za-z0-9_\-]{20,}'''
+keywords = ["GOCSPX"]
+
+[[rules]]
+id = "google-oauth-client-secret-json"
+description = "Google OAuth client secret inside a JSON credentials file"
+regex = '''"client_secret"\s*:\s*"[A-Za-z0-9_\-]{20,}"'''
+keywords = ["client_secret"]
+
+[[rules]]
+id = "google-api-key"
+description = "Google API key"
+regex = '''AIza[0-9A-Za-z_\-]{35}'''
+keywords = ["AIza"]
+
+[[rules]]
+id = "private-key-block"
+description = "PEM encoded private key"
+regex = '''-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----'''
+keywords = ["PRIVATE KEY"]
+
+# -----------------------------------------------------------------------------
+# Allowlist — non-secret values that legitimately match the rules above.
+#
+# NOTE: this list must never cover a real credential path. The OAuth client
+# secret JSON that currently sits in this working tree is intentionally NOT
+# allowlisted: it must remain detectable, it is only excluded from git by
+# .gitignore until it is rotated and deleted.
+# -----------------------------------------------------------------------------
+[allowlist]
+description = "Non-secret placeholders and documentation examples"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)dist/''',
+  '''(^|/)build/''',
+  '''(^|/)coverage/''',
+  '''(^|/)\.git/''',
+]
+regexes = [
+  # Placeholder values used in .env.example and documentation.
+  '''(?i)(example|placeholder|changeme|your[_-]?secret|xxx+|<[^>]+>)\s*[:=]''',
+  # Fully redacted marker used when documenting a leaked credential.
+  '''(?i)(redacted|scrubbed|removed|rotated)\s*[:=]''',
+]

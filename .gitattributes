@@ -1,0 +1,30 @@
+# .gitattributes — SmartCampus AI
+# Normalize line endings so the working tree matches the repository on every
+# platform (Linux CI, Windows contributors).
+
+* text=auto eol=lf
+
+# Windows-native scripts must keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Keep shell hooks and scripts LF-only so they execute under Git Bash / sh.
+*.sh text eol=lf
+.githooks/* text eol=lf
+
+# Binary assets — never line-ending normalized, never diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.jar binary
+*.exe binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.mp4 binary

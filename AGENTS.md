@@ -1,0 +1,218 @@
+# AGENTS.md — SmartCampus AI
+
+## 1. Project
+
+**SmartCampus AI** is an AI-powered college information and resource management platform.
+It serves one institution through three surfaces — **Web**, **Mobile**, and **WhatsApp** — all
+sharing a single backend and a single database.
+
+Core capabilities: timetable and class scheduling, notes/resources library, academic events and
+calendar, role-scoped administration, and AI-assisted ingestion of uploaded documents.
+
+## 2. Current repository state (verified 2026-12-03)
+
+This repository is **greenfield**. Verified contents:
+
+| Area | State |
+|---|---|
+| Frontend | None |
+| Backend / API | None |
+| Database / schema / migrations | None |
+| Dependencies / manifests / lockfile | None |
+| API surface | None |
+| Tests | None |
+| CI, Docker, README, docs | None |
+| Source control | **Not a git repository** |
+| Only file present | `client_secret_780955202019-….apps.googleusercontent.com.json` (Google OAuth secret, committed in plaintext) |
+
+Rules for agents working in this repo today:
+
+- **There is no working implementation to preserve yet.** Do not assume any module, service, or
+  endpoint exists. Verify before you reference one.
+- The architecture in §3 is the **proposed target**, not observed reality. It is confirmed and
+  baselined in Phase 1 (`docs/BUILD_PLAN.md`).
+- **Never hardcode the Google OAuth client secret.** Load credentials from environment variables.
+  The checked-in secret must be treated as compromised: rotate it, delete it from the working tree,
+  and exclude it from version control (Phase 1 task 1.1).
+- Do not introduce a second backend, second database, or client-side copy of domain rules.
+
+## 3. Target architecture
+
+```
+                      ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
+   Users ────────────▶│  Web client  │  │ Mobile client│  │ WhatsApp     │
+                      └──────┬───────┘  └──────┬───────┘  └──────┬───────┘
+                             │  HTTP/JSON    │                   │ webhook
+                             └───────────────┴─────────┬─────────┘
+                                                       ▼
+                                  ┌──────────────────────────────────┐
+                                  │        Single Backend API        │
+                                  │  auth · RBAC · domain services   │
+                                  ├──┬─────────┬─────────┬──────────┤
+                                  ▼  ▼         ▼         ▼          ▼
+                              ┌────┐ ┌───────┐ ┌───────┐ ┌───────┐ ┌────────┐
+                              │ DB │ │Storage│ │  AI   │ │Ingest │ │Notif/  │
+                              │    │ │adapters│ │provider│ │pipeline│ │WhatsApp│
+                              └────┘ └───────┘ └───────┘ └───────┘ └────────┘
+                                   one database      one source of domain truth
+```
+
+Proposed monorepo layout (workspace-based; confirm in Phase 1):
+
+```
+apps/
+  web/          React web client
+  mobile/       Mobile client
+  whatsapp/     WhatsApp channel adapter (webhook → same API/services)
+packages/
+  api/          HTTP API, auth, RBAC, domain services, job scheduling
+  db/           schema, migrations, repositories
+  ai/           AI provider adapters (extraction, classification, subject, events)
+  ingest/       upload pipeline, validation + OCR adapters, acceptance gate
+  storage/      storage adapters (quarantine/temp, permanent), cleanup jobs
+  ui/           shared tokens & components (web/mobile parity)
+docs/
+  adr/          architecture decision records
+```
+
+### 3.1 Non-negotiable architecture rules
+
+1. **One backend, one database.** Web, mobile, and WhatsApp are thin clients over the same API.
+   No client reads or writes the database directly. WhatsApp and mobile never re-implement
+   business logic.
+2. **The backend is the sole authority** for permissions, storage decisions, and event expiry.
+   Clients render what the API returns; they never decide access, visibility, or expiry.
+3. **Domain rules live in the backend**, once. Role scoping, timetable shaping, event filtering,
+   and note relevance are server responsibilities so all three surfaces behave identically.
+4. **Extend via adapters**, not conditionals sprinkled through core logic. New file formats, OCR
+   engines, AI providers, or storage backends plug into an existing interface.
+
+## 4. Roles and scoped permissions
+
+Roles: **Admin**, **HOD**, **Teacher**, **Student**.
+
+| Capability | Admin | HOD | Teacher | Student |
+|---|---|---|---|---|
+| Platform settings, users, role assignment | Full | — | — | — |
+| Branch scope | All branches | **Only authorized branch** | Own subjects/sections | Enrolled class |
+| Timetable | All | Authorized branch | Own subjects | Own class |
+| Notes / resources | All | Authorized branch | Own + branch | Own class / enrolled subjects |
+| Events | All | Authorized branch | Own | Relevant to own class |
+| AI review queue | All | Authorized branch | — | — |
+
+- **Admin manages the platform** (whole institution).
+- **HOD manages only their authorized branch.** Branch scoping is enforced server-side on every
+  read and write, including nested resources (e.g. a subject belongs to a branch; an HOD may only
+  touch subjects in their branch).
+- Teacher permissions are scoped to their assigned subjects/sections; student permissions to their
+  enrollment.
+- Every authorization decision is implemented in one shared policy module and covered by tests.
+  Never rely on hiding UI controls as enforcement.
+
+## 5. File ingestion: validate before permanent storage
+
+**Uploaded files must never be permanently stored before technical validation and AI acceptance.**
+
+Pipeline (backend-owned, in order):
+
+1. **Quarantine** — the upload lands in temporary/quarantine storage only. Permanent storage is
+   never the upload target.
+2. **Technical validation** — a safe processing adapter checks real file type (magic bytes, not
+   just the extension/MIME header), size limits, and structural integrity.
+3. **Extraction / OCR** — a format-specific adapter produces text. OCR is used for image/scanned
+   input; native text extraction is preferred when available.
+4. **AI processing** — extraction, classification, subject detection, and event understanding
+   (§6).
+5. **AI acceptance gate** — the AI result is validated against acceptance rules (required fields
+   present, subject resolved against the subject catalog or explicitly flagged for review,
+   confidence threshold met). This gate is a decision point, not a suggestion.
+6. **Outcome** —
+   - **Accepted:** promote the file to permanent storage, then persist the domain records.
+   - **Rejected:** delete the temporary file, record the rejection reason, and surface it clearly.
+7. **Cleanup** — temporary files are also removed by a scheduled expiry job if a pipeline stalls,
+   so a crash never leaves an orphan in permanent storage.
+
+Supporting rules:
+
+- **Support formats through safe processing adapters; reject unsupported or invalid files clearly.**
+  Unsupported type, invalid/corrupt file, and failed AI acceptance each produce a distinct,
+  human-readable rejection reason. Adapters are sandboxed from the request path: they run with
+  timeouts, size ceilings, and never execute embedded content.
+- Temporary processing paths are separate from permanent paths by construction, so a bug cannot
+  silently promote a file. Promotion is the only write to permanent storage.
+- Upload endpoints enforce size/type limits, rate limits, and authentication before the first byte
+  is written.
+
+## 6. AI responsibilities
+
+AI is the component that handles:
+
+- **Extraction** — turning processed document content into structured fields.
+- **Classification** — deciding what kind of resource the upload is (notes, timetable, notice,
+  assignment, event material, etc.).
+- **Subject detection** — mapping content to a subject in the catalog, with an explicit
+  "unresolved" outcome rather than a silent guess.
+- **Event understanding** — recognising dates, times, deadlines, and event semantics from text.
+
+AI output is **input to the acceptance gate**, never the final authority: the backend validates,
+rejects, and persists. AI provider calls are isolated behind an adapter so the provider can be
+changed, mocked, or rate-limited in one place. AI results needed for audit (raw output, model,
+prompt version, confidence) are retained with the upload record.
+
+## 7. Events and expiry
+
+- Events live in the database with explicit time fields and an expiry boundary.
+- **Expired events remain in the database** (history, audit, reporting) but **disappear from normal
+  dashboards** — they are excluded by default from dashboard, home, and list queries.
+- Expiry is computed and applied **by the backend**. Clients must not filter expired events
+  themselves or decide whether something is expired.
+- Default queries are expiry-filtered; explicit historical/reporting queries opt in.
+- **The calendar stays in the sidebar, not the homepage.** The homepage shows upcoming events only;
+  the full calendar is reached from the sidebar navigation.
+
+## 8. UI rules
+
+Keep the UI **minimal, responsive, and easy to use**.
+
+**Student homepage** shows exactly three things:
+
+1. Current and next class
+2. Relevant notes
+3. Upcoming academic events
+
+**Teacher experience**:
+
+1. Google profile photo (from the Google account)
+2. Semester selector
+3. A simple dashboard
+
+**Timetable cells**:
+
+- Show the **subject name only** — **no room numbers** in timetable cells.
+- **The same subject always uses the same color.** The color is derived from a stable,
+  server-owned subject color slot so web, mobile, and WhatsApp render identical colors. Never
+  assign colors by position, by load order, or randomly.
+
+The same subject color mapping is applied wherever a subject is shown (timetable, notes, events).
+
+## 9. Engineering rules
+
+- **Preserve working implementations.** Do not rewrite or "clean up" code that works, and do not
+  swap frameworks, databases, or build tooling without a stated need and a recorded decision.
+- **Do not implement features ahead of their phase** in `docs/BUILD_PLAN.md`.
+- New behavior needs a test. Authorization, ingestion, expiry, and timetable shaping are
+  high-priority test targets.
+- Keep secrets out of the repository: environment variables, `.env.example` for shape only.
+- Prefer additive, reviewable changes: one concern per change, with the reason stated.
+- Record decisions that are hard to reverse (stack, database, AI provider, storage backend) as ADRs
+  under `docs/adr/`.
+
+## 10. Agent checklist before changing code
+
+- [ ] Read `docs/BUILD_PLAN.md` and confirm the change belongs to the current phase.
+- [ ] Verify the modules involved actually exist (this repo started empty).
+- [ ] Confirm the change respects: one backend/database, server-side RBAC, quarantine-before-store,
+      backend-owned expiry, timetable display rules.
+- [ ] Keep UI changes minimal, responsive, and consistent with the shared tokens.
+- [ ] Add or update tests, then run them.
+- [ ] Report honestly what was verified and what was not.

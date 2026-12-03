@@ -1,0 +1,49 @@
+#!/usr/bin/env sh
+# =============================================================================
+# SmartCampus AI — pre-commit secret scan
+#
+# Blocks a commit when the staged changes introduce something that looks like
+# a credential. Findings are redacted so the secret is never printed.
+#
+# Enabled via: git config core.hooksPath .githooks
+# Override the scanner location with: GITLEAKS_BIN=/path/to/gitleaks
+# =============================================================================
+
+set -eu
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+GITLEAKS="${GITLEAKS_BIN:-gitleaks}"
+CONFIG="$repo_root/.gitleaks.toml"
+
+if ! command -v "$GITLEAKS" >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks was not found on PATH." >&2
+  echo "pre-commit: install it from https://github.com/gitleaks/gitleaks" >&2
+  echo "pre-commit:   or set GITLEAKS_BIN to the executable." >&2
+  echo "pre-commit: local scan SKIPPED — the CI secret-scan workflow still applies." >&2
+  exit 0
+fi
+
+staged="$(git diff --cached --name-only --diff-filter=ACM | tr -d '\r')"
+if [ -z "$staged" ]; then
+  exit 0
+fi
+
+echo "pre-commit: scanning staged changes with gitleaks..."
+
+if [ -f "$CONFIG" ]; then
+  "$GITLEAKS" git --staged --redact --no-banner --config "$CONFIG" || {
+    echo "pre-commit: SECRET SCAN FAILED — a possible credential is in the staged changes." >&2
+    echo "pre-commit: remove it, unstage it, and rotate it if it was ever committed." >&2
+    exit 1
+  }
+else
+  "$GITLEAKS" git --staged --redact --no-banner || {
+    echo "pre-commit: SECRET SCAN FAILED — a possible credential is in the staged changes." >&2
+    exit 1
+  }
+fi
+
+echo "pre-commit: secret scan passed."
+exit 0
