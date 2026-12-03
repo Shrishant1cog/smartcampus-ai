@@ -21,9 +21,9 @@ This repository is **greenfield**. Verified contents:
 | Dependencies / manifests / lockfile | None |
 | API surface | None |
 | Tests | None |
-| CI, Docker, README, docs | None |
-| Source control | **Not a git repository** |
-| Only file present | `client_secret_780955202019-….apps.googleusercontent.com.json` (Google OAuth secret, committed in plaintext) |
+| CI, Docker, README, docs | README, `docs/BUILD_PLAN.md`, and a CI **secret-scan** workflow present. No application CI, no Docker. |
+| Source control | Git initialized on `main` in Phase 1A, with a baseline commit and a local pre-commit secret-scan hook. |
+| Credential file | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a plaintext Google OAuth secret present on disk, **git-ignored and untracked** since Phase 1A. Rotation and deletion are outstanding. |
 
 Rules for agents working in this repo today:
 
@@ -32,8 +32,11 @@ Rules for agents working in this repo today:
 - The architecture in §3 is the **proposed target**, not observed reality. It is confirmed and
   baselined in Phase 1 (`docs/BUILD_PLAN.md`).
 - **Never hardcode the Google OAuth client secret.** Load credentials from environment variables.
-  The checked-in secret must be treated as compromised: rotate it, delete it from the working tree,
-  and exclude it from version control (Phase 1 task 1.1).
+  The secret file is excluded from version control as of Phase 1A, but it must still be treated as
+  compromised: **rotate it in Google Cloud and delete it from the working tree** (Phase 1 task 1.1).
+- Never commit a credential, never print one, and never stage a credential file. Scanner output is
+  always redacted. If a secret reaches a commit, rotate it — removing it from the working tree is
+  not enough, because git history preserves it.
 - Do not introduce a second backend, second database, or client-side copy of domain rules.
 
 ## 3. Target architecture

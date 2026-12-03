@@ -8,7 +8,9 @@
 
 ## 1. Current state (verified by inspection)
 
-The repository was inspected end to end on 2026-12-03 and is **empty apart from one file**.
+The repository was inspected end to end on 2026-12-03 and was **empty apart from one file**.
+Phase 1A has since added repository hygiene, governance docs, and secret scanning — there is still
+**no application code**.
 
 | Area inspected | Finding |
 |---|---|
@@ -18,8 +20,8 @@ The repository was inspected end to end on 2026-12-03 and is **empty apart from 
 | Dependencies | **None.** No manifest of any kind (`package.json`, `pyproject.toml`, `requirements.txt`, `pom.xml`). |
 | APIs | **None.** No REST/RPC endpoints, no OpenAPI spec, no API client. |
 | Tests | **None.** No test files, no test runner config, no CI workflow. |
-| Repo hygiene | Not a git repository. No `.gitignore`, no README, no LICENSE, no CI, no Docker. |
-| Present file | `client_secret_780955202019-….apps.googleusercontent.com.json` — a **plaintext Google OAuth client secret**. |
+| Repo hygiene | **Done in Phase 1A.** Git initialized on `main`; `.gitignore`, `.editorconfig`, `.gitattributes`, `README.md`, `.gitleaks.toml`, `.githooks/pre-commit`, and a CI secret-scan workflow are in place. No LICENSE yet, no Docker. |
+| Credential file | `client_secret_<project-id>-….apps.googleusercontent.com.json` — a **plaintext Google OAuth client secret**. Present on disk but **git-ignored and untracked** since Phase 1A. Rotation and deletion are still outstanding. |
 
 ### 1.1 Problems identified
 
@@ -121,7 +123,7 @@ graph TD
 
 | Phase | Name | Depends on | Status |
 |---|---|---|---|
-| 0 | Repository hygiene & secret rotation | — | 🟡 **In progress** (docs created; remaining tasks listed in Phase 1) |
+| 0 | Repository hygiene & secret rotation | — | 🟢 **Complete** — Phase 1A: git init, ignore rules, editor config, README, secret scanning. Secret rotation + file deletion outstanding in Phase 1B |
 | 1 | Foundation & architecture decisions | 0 | ⬜ Not started |
 | 2 | Identity, roles & scoped access | 1 | ⬜ Not started |
 | 3 | Academic core: branch, semester, subject, timetable | 1, 2 | ⬜ Not started |
@@ -140,38 +142,42 @@ Status legend: ⬜ Not started · 🟡 In progress · 🟢 Complete · 🔴 Bloc
 ## 5. Phase detail
 
 ### Phase 0 — Repository hygiene & secret rotation
-**Status:** 🟡 In progress · **Depends on:** —
+**Status:** 🟢 Complete (Phase 1A) · **Depends on:** —
 
-Completed in this planning pass:
+Completed:
 - Full repository inspection (frontend, backend, database, dependencies, APIs, tests).
 - Root [`AGENTS.md`](../AGENTS.md) created with architecture and product rules.
 - This build plan created.
+- **Phase 1A** — git initialized on `main` with a baseline commit; `.gitignore`, `.editorconfig`,
+  `.gitattributes`, `README.md` added; credential file excluded and left untracked; `.gitleaks.toml`
+  plus a local pre-commit hook and a CI secret-scan workflow configured; scans clean on tracked
+  files and history.
 
-Remaining (folded into Phase 1 as task 1.1–1.2):
-- Rotate the Google OAuth secret and remove it from the tree.
-- Initialize git, add `.gitignore`, make the baseline commit.
+Remaining (Phase 1B, task 1.1):
+- **Rotate the Google OAuth secret** in Google Cloud and delete the local file. It is currently
+  ignored by git but still present in plaintext on disk, so it must be treated as compromised.
 
 ### Phase 1 — Foundation & architecture decisions
-**Status:** ⬜ Not started · **Depends on:** Phase 0
+**Status:** 🟡 In progress — Phase 1A (repository hygiene) complete; 1B onward not started · **Depends on:** Phase 0
 
 **Objective:** Turn the empty repository into a runnable, safe, testable foundation with the
 architecture decisions locked and recorded — without building product features yet.
 
 **Tasks**
 
-| # | Task | Notes |
-|---|---|---|
-| 1.1 | **Rotate and untrack the Google OAuth secret.** Rotate in Google Cloud, delete the JSON from the working tree, add `*.apps.googleusercontent.com.json` and `.env*` (except `.env.example`) to `.gitignore`, document env var names. | Closes P1. Highest priority. |
-| 1.2 | **Initialize git:** `git init`, `.gitignore`, `.editorconfig`, LICENSE, README, baseline commit, protected `main` branch, optional secret scanning in CI. | Closes P2. |
-| 1.3 | **Resolve open decisions D1–D8** (§6) and write ADRs to `docs/adr/`. | Closes P3. Blocks all later phases. |
-| 1.4 | **Scaffold the monorepo** per `AGENTS.md` §3 (`apps/web`, `apps/mobile`, `apps/whatsapp`, `packages/{api,db,ai,ingest,storage,ui}`) with workspace tooling, shared TypeScript config, lint/format, consistent naming. | Mobile/WhatsApp folders may start as thin placeholders to keep the layout honest. |
-| 1.5 | **Config & secrets module:** schema-validated env loading (e.g. zod), `.env.example`, fail-fast on missing required config, secrets never logged. | |
-| 1.6 | **Database baseline:** migration tool + first migration for `users`, `roles`, `branches`, `semesters`, `subjects`, `subject_color_slots`, `sections`, `enrollments`, `timetable_entries`, `notes`, `files`, `file_ai_results`, `events`, `audit_log`, `whatsapp_sessions`. Seed one Admin/HOD/Teacher/Student for local dev. | Closes P4. Design for event expiry fields from the start. |
-| 1.7 | **RBAC policy module:** one shared permission module implementing the `AGENTS.md` §4 matrix, with branch/enrollment scoping helpers and unit tests. No UI-only enforcement. | Closes P5 (backend half). |
-| 1.8 | **Storage abstraction:** `packages/storage` with `quarantine`, `permanent`, `delete`, `cleanupExpired`; local-disk adapter now, object-store adapter later. Quarantine and permanent roots are physically separate paths. | Closes P6 (backend seam). Makes "never promote before acceptance" structurally enforceable. |
-| 1.9 | **API skeleton:** health endpoint, error envelope, request validation, auth middleware stub, request IDs, structured logging, pagination helper. | Closes P10. |
-| 1.10 | **Test harness & CI skeleton:** unit + integration test setup, isolated test database, CI workflow running lint + tests. | |
-| 1.11 | **Docs baseline:** update `AGENTS.md` §2/§3 to reflect the now-decided stack, add `README.md`, `docs/adr/`, environment setup guide. | |
+| # | Task | Notes | State |
+|---|---|---|---|
+| 1.1 | **Rotate and untrack the Google OAuth secret.** Rotate in Google Cloud, delete the JSON from the working tree, add `*.apps.googleusercontent.com.json` and `.env*` (except `.env.example`) to `.gitignore`, document env var names. | Closes P1. Highest priority. | 🟡 **Partial** (Phase 1A): ignore rules + env var names done; **rotation and deletion outstanding** — needs the owner in Google Cloud. |
+| 1.2 | **Initialize git:** `git init`, `.gitignore`, `.editorconfig`, LICENSE, README, baseline commit, protected `main` branch, optional secret scanning in CI. | Closes P2. | 🟡 **Partial** (Phase 1A): git init on `main`, `.gitignore`, `.editorconfig`, `.gitattributes`, README, baseline commit, and gitleaks (local hook + CI workflow) done. LICENSE and remote/branch protection still outstanding. |
+| 1.3 | **Resolve open decisions D1–D8** (§6) and write ADRs to `docs/adr/`. | Closes P3. Blocks all later phases. | ⬜ |
+| 1.4 | **Scaffold the monorepo** per `AGENTS.md` §3 (`apps/web`, `apps/mobile`, `apps/whatsapp`, `packages/{api,db,ai,ingest,storage,ui}`) with workspace tooling, shared TypeScript config, lint/format, consistent naming. | Mobile/WhatsApp folders may start as thin placeholders to keep the layout honest. | ⬜ |
+| 1.5 | **Config & secrets module:** schema-validated env loading (e.g. zod), `.env.example`, fail-fast on missing required config, secrets never logged. | | ⬜ |
+| 1.6 | **Database baseline:** migration tool + first migration for `users`, `roles`, `branches`, `semesters`, `subjects`, `subject_color_slots`, `sections`, `enrollments`, `timetable_entries`, `notes`, `files`, `file_ai_results`, `events`, `audit_log`, `whatsapp_sessions`. Seed one Admin/HOD/Teacher/Student for local dev. | Closes P4. Design for event expiry fields from the start. | ⬜ |
+| 1.7 | **RBAC policy module:** one shared permission module implementing the `AGENTS.md` §4 matrix, with branch/enrollment scoping helpers and unit tests. No UI-only enforcement. | Closes P5 (backend half). | ⬜ |
+| 1.8 | **Storage abstraction:** `packages/storage` with `quarantine`, `permanent`, `delete`, `cleanupExpired`; local-disk adapter now, object-store adapter later. Quarantine and permanent roots are physically separate paths. | Closes P6 (backend seam). Makes "never promote before acceptance" structurally enforceable. | ⬜ |
+| 1.9 | **API skeleton:** health endpoint, error envelope, request validation, auth middleware stub, request IDs, structured logging, pagination helper. | Closes P10. | ⬜ |
+| 1.10 | **Test harness & CI skeleton:** unit + integration test setup, isolated test database, CI workflow running lint + tests. | | ⬜ |
+| 1.11 | **Docs baseline:** update `AGENTS.md` §2/§3 to reflect the now-decided stack, add `README.md`, `docs/adr/`, environment setup guide. | README added in Phase 1A; stack sections still to update after 1.3. | 🟡 Partial |
 
 **Exit criteria**
 - A clean clone installs and runs; `main` is green in CI.
@@ -319,7 +325,7 @@ or a business-provider integration.
 
 | Phase | Completion |
 |---|---|
-| 0 — Repository hygiene | 🟡 Partial — inspection done, AGENTS.md and this plan written; secret rotation and `git init` pending |
+| 0 — Repository hygiene | 🟢 Complete — Phase 1A: git init on `main`, ignore rules, editor config, README, gitleaks (local hook + CI). **OAuth secret rotation and local file deletion still outstanding.** |
 | 1 — Foundation & architecture decisions | ⬜ 0% |
 | 2 — Identity, roles & scoped access | ⬜ 0% |
 | 3 — Academic core | ⬜ 0% |
