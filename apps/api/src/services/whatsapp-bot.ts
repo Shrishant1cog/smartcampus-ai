@@ -1,0 +1,276 @@
+import crypto from "node:crypto";
+import { resolvePrincipal, type PrismaClient } from "@smartcampus/database";
+import { listVisibleEvents } from "./events.js";
+import type { IngestionPipelineService } from "./ingestion.js";
+import {
+  dispatchNotificationToUsers,
+  NoopPushNotificationAdapter,
+  resolveTargetStudentIds,
+  type PushNotificationAdapter,
+} from "./notifications.js";
+import { listVisibleTimetable, resolveCurrentAndNextClass } from "./timetable.js";
+
+export interface WhatsAppOutboundAdapter {
+  sendText(toE164: string, body: string): Promise<{ delivered: boolean }>;
+}
+
+export class NoopWhatsAppOutboundAdapter implements WhatsAppOutboundAdapter {
+  async sendText(): Promise<{ delivered: boolean }> {
+    return { delivered: false };
+  }
+}
+
+export interface IncomingWhatsAppMessage {
+  readonly fromPhone: string;
+  readonly text?: string;
+  readonly attachment?: {
+    readonly bytes: Buffer;
+    readonly filename: string;
+    readonly mimeType: string;
+  };
+}
+
+export interface WhatsAppBotResult {
+  readonly handled: boolean;
+  readonly verified: boolean;
+  readonly replyText: string;
+  readonly action:
+    | "unverified_rejected"
+    | "timetable"
+    | "events"
+    | "file_ingested"
+    | "student_notified"
+    | "ambiguous_student"
+    | "student_not_found"
+    | "semester_notified"
+    | "help";
+}
+
+export function normalizeToE164(raw: string): string {
+  const digits = raw.replace(/[^\d]/g, "");
+  return `+${digits}`;
+}
+
+export function verifyMetaWebhookSignature(
+  rawBody: string | Buffer,
+  signatureHeader: string | undefined,
+  appSecret: string,
+): boolean {
+  if (!signatureHeader || !signatureHeader.startsWith("sha256=")) {
+    return false;
+  }
+  const providedHex = signatureHeader.slice("sha256=".length);
+  const expectedHex = crypto.createHmac("sha256", appSecret).update(rawBody).digest("hex");
+  const a = Buffer.from(providedHex, "hex");
+  const b = Buffer.from(expectedHex, "hex");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export async function handleIncomingWhatsAppMessage(
+  prisma: PrismaClient,
+  deps: {
+    readonly outbound?: WhatsAppOutboundAdapter;
+    readonly pushAdapter?: PushNotificationAdapter;
+    readonly ingestion?: IngestionPipelineService;
+    readonly now?: () => Date;
+  },
+  incoming: IncomingWhatsAppMessage,
+): Promise<WhatsAppBotResult> {
+  const outbound = deps.outbound ?? new NoopWhatsAppOutboundAdapter();
+  const pushAdapter = deps.pushAdapter ?? new NoopPushNotificationAdapter();
+  const now = (deps.now ?? (() => new Date()))();
+  const phoneE164 = normalizeToE164(incoming.fromPhone);
+
+  // Security rule: ownership comes ONLY from verified active WhatsAppAccount,
+  // never from whatsapp_sessions.
+  const account = await prisma.whatsAppAccount.findFirst({
+    where: {
+      phoneE164,
+      revokedAt: null,
+      isVerified: true,
+      verifiedAt: { not: null },
+    },
+    select: { id: true, userId: true },
+  });
+
+  if (!account) {
+    const replyText =
+      "Your WhatsApp number is not linked to a verified SmartCampus AI account. Please sign in on the SmartCampus web or mobile app and verify your WhatsApp number via OTP.";
+    await outbound.sendText(phoneE164, replyText);
+    return { handled: true, verified: false, replyText, action: "unverified_rejected" };
+  }
+
+  const principal = await resolvePrincipal(prisma, account.userId);
+
+  // 1. Attachment ingestion through the exact same quarantine-first IngestionPipelineService
+  if (incoming.attachment) {
+    if (!deps.ingestion) {
+      const replyText = "File ingestion is temporarily unavailable.";
+      await outbound.sendText(phoneE164, replyText);
+      return { handled: true, verified: true, replyText, action: "help" };
+    }
+    const result = await deps.ingestion.ingest(principal, {
+      filename: incoming.attachment.filename,
+      declaredMimeType: incoming.attachment.mimeType,
+      bytes: incoming.attachment.bytes,
+    });
+
+    const replyText =
+      result.outcome === "accepted"
+        ? `Accepted "${result.file.generatedName ?? incoming.attachment.filename}".`
+        : result.outcome === "needs_review"
+          ? `Received "${incoming.attachment.filename}" for teacher review: ${result.message}`
+          : `Rejected "${incoming.attachment.filename}": ${result.message}`;
+
+    await outbound.sendText(phoneE164, replyText);
+    return { handled: true, verified: true, replyText, action: "file_ingested" };
+  }
+
+  const text = (incoming.text ?? "").trim();
+  const lower = text.toLowerCase();
+
+  // 2. /timetable command (subject names only — never room numbers)
+  if (lower === "/timetable" || lower === "timetable") {
+    const entries = await listVisibleTimetable(prisma, principal);
+    const { currentClass, nextClass } = resolveCurrentAndNextClass(entries, now);
+    const lines: string[] = [];
+    if (currentClass) {
+      lines.push(
+        `Now: ${currentClass.subject.name} (${currentClass.startsAt.toISOString().slice(11, 16)}-${currentClass.endsAt.toISOString().slice(11, 16)})`,
+      );
+    }
+    if (nextClass) {
+      lines.push(
+        `Next: ${nextClass.subject.name} (${nextClass.startsAt.toISOString().slice(11, 16)}-${nextClass.endsAt.toISOString().slice(11, 16)})`,
+      );
+    }
+    if (lines.length === 0) {
+      lines.push(
+        entries.length > 0
+          ? `You have ${entries.length} scheduled classes this week, none active right now.`
+          : "No timetable classes found for your account.",
+      );
+    }
+    const replyText = lines.join("\n");
+    await outbound.sendText(phoneE164, replyText);
+    return { handled: true, verified: true, replyText, action: "timetable" };
+  }
+
+  // 3. /events command (non-expired active events only)
+  if (lower === "/events" || lower === "events") {
+    const events = await listVisibleEvents(prisma, principal, { limit: 5, now });
+    const replyText =
+      events.length === 0
+        ? "No upcoming active events."
+        : events
+            .map((e) => `• ${e.title} (${e.type}) — ${e.startsAt.slice(0, 16).replace("T", " ")}`)
+            .join("\n");
+    await outbound.sendText(phoneE164, replyText);
+    return { handled: true, verified: true, replyText, action: "events" };
+  }
+
+  // 4. Teacher / HOD / Admin named-student instruction:
+  //    "Notify student <query>: <message>"
+  const notifyMatch = /^notify\s+student\s+([^:]+):\s*(.+)$/i.exec(text);
+  if (
+    notifyMatch &&
+    (principal.role === "teacher" || principal.role === "hod" || principal.role === "admin")
+  ) {
+    const query = notifyMatch[1]!.trim();
+    const message = notifyMatch[2]!.trim();
+    const allowedBranchIds = principal.role === "admin" ? undefined : principal.branchIds;
+
+    const matches = await prisma.user.findMany({
+      where: {
+        role: { name: "student" },
+        isActive: true,
+        OR: [
+          { name: { contains: query, mode: "insensitive" } },
+          { studentProfile: { rollNumber: { equals: query, mode: "insensitive" } } },
+        ],
+        ...(allowedBranchIds && allowedBranchIds.length > 0
+          ? { studentProfile: { branchId: { in: [...allowedBranchIds] } } }
+          : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        studentProfile: { select: { rollNumber: true, branchId: true } },
+      },
+      take: 5,
+    });
+
+    if (matches.length === 0) {
+      const replyText = `No matching student found for "${query}" in your authorized scope.`;
+      await outbound.sendText(phoneE164, replyText);
+      return { handled: true, verified: true, replyText, action: "student_not_found" };
+    }
+    if (matches.length > 1) {
+      const candidates = matches
+        .map((m) => `${m.name} (${m.studentProfile?.rollNumber ?? "no-roll"})`)
+        .join(", ");
+      const replyText = `Multiple students matched "${query}": ${candidates}. Please specify full name or roll number.`;
+      await outbound.sendText(phoneE164, replyText);
+      return { handled: true, verified: true, replyText, action: "ambiguous_student" };
+    }
+
+    const target = matches[0]!;
+    await dispatchNotificationToUsers(prisma, pushAdapter, {
+      userIds: [target.id],
+      type: "teacher_instruction",
+      title: "Message from Faculty",
+      body: message,
+      branchId: target.studentProfile?.branchId ?? null,
+    });
+    const replyText = `Notification sent to ${target.name} (${target.studentProfile?.rollNumber ?? ""}).`;
+    await outbound.sendText(phoneE164, replyText);
+    return { handled: true, verified: true, replyText, action: "student_notified" };
+  }
+
+  // 5. Teacher / HOD / Admin semester announcement:
+  //    "Announce semester <codeOrName>: <message>"
+  const announceMatch = /^announce\s+semester\s+([^:]+):\s*(.+)$/i.exec(text);
+  if (
+    announceMatch &&
+    (principal.role === "teacher" || principal.role === "hod" || principal.role === "admin")
+  ) {
+    const semQuery = announceMatch[1]!.trim();
+    const message = announceMatch[2]!.trim();
+    const semester = await prisma.semester.findFirst({
+      where: {
+        OR: [
+          { code: { equals: semQuery, mode: "insensitive" } },
+          { name: { contains: semQuery, mode: "insensitive" } },
+        ],
+      },
+      select: { id: true, branchId: true, name: true },
+    });
+    if (!semester) {
+      const replyText = `Semester "${semQuery}" not found.`;
+      await outbound.sendText(phoneE164, replyText);
+      return { handled: true, verified: true, replyText, action: "help" };
+    }
+
+    const studentIds = await resolveTargetStudentIds(prisma, {
+      branchId: semester.branchId,
+      semesterId: semester.id,
+    });
+    const count = await dispatchNotificationToUsers(prisma, pushAdapter, {
+      userIds: studentIds,
+      type: "announcement",
+      title: `Announcement (${semester.name})`,
+      body: message,
+      branchId: semester.branchId,
+      semesterId: semester.id,
+    });
+    const replyText = `Sent announcement to ${count} verified student(s) in ${semester.name}.`;
+    await outbound.sendText(phoneE164, replyText);
+    return { handled: true, verified: true, replyText, action: "semester_notified" };
+  }
+
+  const replyText =
+    "SmartCampus AI WhatsApp Bot commands: /timetable, /events, send a PDF/DOCX/image to upload notes, or (faculty) 'Notify student <name/roll>: <message>' / 'Announce semester <code>: <message>'.";
+  await outbound.sendText(phoneE164, replyText);
+  return { handled: true, verified: true, replyText, action: "help" };
+}

@@ -126,10 +126,10 @@ graph TD
 | ----- | --------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0     | Repository hygiene & secret rotation                | —          | 🟢 **Complete** — Phase 1A: git init, ignore rules, editor config, README, secret scanning. Secret rotation + file deletion outstanding in Phase 1B                                                                                                                                                                                                                                          |
 | 1     | Foundation & architecture decisions                 | 0          | 🟡 **In progress** — Phase 1A + 1B done (monorepo, tooling, ADRs); Phase 1C done (PostgreSQL schema + migrations, RBAC policy, scoped API accessors, isolated test database); Phase 1D done (storage adapters with the quarantine/permanent separation, API foundation — request IDs, validation, pagination, structured logging, CI workflow). Task 1.1 (secret rotation) still outstanding |
-| 2     | Identity, roles & scoped access                     | 1          | ⬜ Not started                                                                                                                                                                                                                                                                                                                                                                               |
-| 3     | Academic core: branch, semester, subject, timetable | 1, 2       | ⬜ Not started                                                                                                                                                                                                                                                                                                                                                                               |
-| 4     | File ingestion, validation, OCR & AI pipeline       | 1, 3       | ⬜ Not started                                                                                                                                                                                                                                                                                                                                                                               |
-| 5     | Notes & resources library                           | 3, 4       | ⬜ Not started                                                                                                                                                                                                                                                                                                                                                                               |
+| 2     | Identity, roles & scoped access                     | 1          | 🟢 **Complete** — P2.1–P2.4 complete: auth contracts/config, Prisma migrations `20261203180000` & `20261203200000`, Google OAuth PKCE/state/nonce, opaque hashed sessions & CSRF, student registration/verification, scoped teacher approval, Admin HOD/user management, WhatsApp OTP linking APIs & minimal web UI                                                                          |
+| 3     | Academic core: branch, semester, subject, timetable | 1, 2       | 🟢 **Complete** — Branch/semester/section/subject CRUD, server-owned stable subject color slots, timetable CRUD with conflict detection (no room numbers in payloads), role-scoped current/next class resolution, and minimal `/timetable` web view                                                                                                                                          |
+| 4     | File ingestion, validation, OCR & AI pipeline       | 1, 3       | 🟢 **Complete** — Quarantine-first upload pipeline, magic-byte validation, Python extraction (PDF 3-page + adaptive expansion, DOCX/XLSX/PPTX/TXT), AI provider adapter & backend acceptance gate, SHA-256 duplicate & version tracking, review queue, and authenticated content streaming                                                                                                   |
+| 5     | Notes & resources library                           | 3, 4       | 🟢 **Complete** — Scoped `/library/*` APIs (search, relevant/recent/bookmarked, version history, metadata correction), `file_bookmarks` migration `20261203220000`, and minimal `/notes` web library with in-browser PDF viewer                                                                                                                                                              |
 | 6     | Events, expiry & calendar                           | 3, 4       | ⬜ Not started                                                                                                                                                                                                                                                                                                                                                                               |
 | 7     | Role dashboards (Student / Teacher / HOD / Admin)   | 2, 3, 5, 6 | ⬜ Not started                                                                                                                                                                                                                                                                                                                                                                               |
 | 8     | WhatsApp channel                                    | 1, 3, 6    | ⬜ Not started                                                                                                                                                                                                                                                                                                                                                                               |
@@ -195,19 +195,71 @@ architecture decisions locked and recorded — without building product features
 
 ### Phase 2 — Identity, roles & scoped access
 
-**Depends on:** Phase 1 · **Status:** ⬜ Not started
+**Depends on:** Phase 1 (including Task 1.1 OAuth secret rotation before live OAuth testing) · **Status:** 🟢 Complete (P2.1–P2.4 + minimal web verification/linking UI) · **ADR:** [ADR-0013](../adr/0013-authentication-and-sessions.md)
 
-Google OAuth sign-in (web) · account linking for students · role assignment and HOD branch
-authorization · server-side session/token handling · teacher Google profile photo retrieval and
-display · permission enforcement middleware applied to every route · denial tests per role ·
-account/admin screens for role assignment.
+**Scope & Architecture Rules:**
 
-**Exit criteria:** each role sees only its scope; a teacher outside the branch and a student from
-another class are rejected by the API, not merely hidden in the UI.
+1. **Google OAuth + Server-Side Email Verification + Photo Sync:**
+   - Google OAuth 2.0 Authorization Code flow with PKCE (`S256`), server-generated `state` (CSRF), and `nonce` (ID token replay protection) behind an `OAuthProviderAdapter`.
+   - Server-side validation of `email_verified === true` on the verified Google ID token / userinfo; unverified emails are rejected.
+   - Automatic synchronization of `photoUrl` (`picture` claim), `name`, `googleId`, `emailVerified`, and `emailVerifiedAt` on login.
+2. **Opaque Server-Side Sessions:**
+   - Random 32-byte opaque session tokens; PostgreSQL stores **only SHA-256 `tokenHash`** (never plaintext tokens).
+   - Configurable TTL (`expiresAt`) and explicit revocation (`revokedAt`, `revokedReason`, single logout and revoke-all).
+   - **Web:** `HttpOnly; SameSite=Lax; Path=/` cookie (`Secure` in production/HTTPS).
+   - **Mobile:** `Authorization: Bearer <token>` stored in OS-backed secure storage (`flutter_secure_storage`), never `SharedPreferences`.
+3. **Separate Account Status, Student Enrollment Verification & Scoped Teacher Approval (no global `approvalStatus`):**
+   - **Account status** (`User.accountStatus`: `active | suspended | deactivated`): checked by `resolvePrincipal`.
+   - **Student enrollment verification** (`Enrollment.verificationStatus`: `pending | verified | rejected`, `verifiedById`, `verifiedAt`): students submit academic registration (branch, semester, section, `rollNumber` in `StudentProfile`); an authorized Teacher (for their assigned section) or HOD (for their authorized branch) verifies or rejects. `resolvePrincipal` grants student scopes **only** for `active` + `verified` enrollments.
+   - **Scoped teacher role approval** (`TeacherApproval` per `(teacherId, branchId)` with `pending | approved | rejected`, `decidedById`, `decidedAt`): an HOD (authorized in `hod_branches`) or Admin approves/rejects teachers for a branch. `resolvePrincipal` grants teacher assignments **only** for branches with an `approved` `TeacherApproval`.
+4. **Dedicated WhatsApp Number Linking (separate from `whatsapp_sessions`):**
+   - `WhatsAppAccount` (`phoneE164` `@unique`, `isVerified`, `verifiedAt`, `revokedAt`) and `WhatsAppVerification` (`otpHash`, `channel: whatsapp | sms`, `expiresAt`, `attemptCount`, `maxAttempts`, `resendCount`, `lastSentAt`, `consumedAt`).
+   - E.164 phone normalization and uniqueness enforcement (`409 CONFLICT` on duplicate verified phone).
+   - OTP delivery via `OtpDeliveryAdapter` (WhatsApp / SMS), hashed OTP storage, expiry (10 min), attempt limits (max 5), and resend cooldown/rate limits.
+   - Unverified numbers are blocked from WhatsApp bot access; `whatsapp_sessions` is never used as proof of ownership.
+5. **Audit Logging:**
+   - Append-only `audit_logs` records for `login`, `logout`, `authorize` (role assignments, HOD branch grants, teacher approvals, student verifications, WhatsApp link), and `reject` actions.
+
+**Prisma Schema Plan (New Migration — never edit `20261203140000_init`):**
+
+- `enum AccountStatus { active suspended deactivated }`
+- `enum VerificationStatus { pending verified rejected }`
+- `enum OtpChannel { whatsapp sms }`
+- Alter `User`: add `accountStatus AccountStatus @default(active)`, `emailVerified Boolean @default(false)`, `emailVerifiedAt DateTime?`.
+- Add `Session` (`sessions`): `id`, `userId`, `tokenHash` (`@unique`), `surface` (`web | mobile`), `userAgent`, `ipAddress`, `expiresAt`, `revokedAt`, `revokedReason`, `createdAt`.
+- Add `OAuthTransaction` (`oauth_transactions` or signed `HttpOnly` cookie): `state` (`@unique`), `nonce`, `codeVerifierHash`/`encrypted`, `surface`, `expiresAt`.
+- Add `StudentProfile` (`student_profiles`): `id`, `userId` (`@unique`), `rollNumber`, `branchId`, `createdAt`, `updatedAt` (`@@unique([branchId, rollNumber])`).
+- Alter `Enrollment`: add `verificationStatus VerificationStatus @default(pending)`, `verifiedById String?`, `verifiedAt DateTime?`, `rejectionReason String?`.
+- Add `TeacherApproval` (`teacher_approvals`): `id`, `teacherId`, `branchId`, `status VerificationStatus @default(pending)`, `decidedById String?`, `decidedAt DateTime?`, `rejectionReason String?`, `createdAt`, `updatedAt` (`@@unique([teacherId, branchId])`).
+- Add `WhatsAppAccount` (`whatsapp_accounts`): `id`, `userId`, `phoneE164` (`@unique`), `isVerified Boolean @default(false)`, `verifiedAt DateTime?`, `revokedAt DateTime?`, `createdAt`, `updatedAt`.
+- Add `WhatsAppVerification` (`whatsapp_verifications`): `id`, `userId`, `phoneE164`, `channel OtpChannel`, `otpHash`, `expiresAt`, `attemptCount Int @default(0)`, `maxAttempts Int @default(5)`, `resendCount Int @default(0)`, `lastSentAt DateTime`, `verifiedAt DateTime?`, `consumedAt DateTime?`, `createdAt`.
+
+**API Contracts (`packages/contracts` & `apps/api`):**
+
+- `GET /auth/google/start?surface=web|mobile` — issues PKCE + `state` + `nonce`, redirects to Google.
+- `GET /auth/google/callback` — validates `state`, PKCE, `nonce`, and `email_verified === true`; syncs `photoUrl`; creates hashed `Session`; sets cookie (web) or issues bearer session (mobile); logs `login`.
+- `POST /auth/logout` & `POST /auth/logout-all` — revokes current or all sessions; clears cookie; logs `logout`.
+- `GET /auth/me` — returns authenticated user profile (`id`, `email`, `name`, `photoUrl`, `role`, `accountStatus`, `emailVerified`, `whatsappAccount`, scoped summaries).
+- `POST /students/register` — authenticated student submits `branchId`, `semesterId`, `sectionId`, `rollNumber` → creates `StudentProfile` + `pending` `Enrollment`.
+- `POST /auth/whatsapp/link/request` — authenticated user requests OTP for normalized E.164 phone via `whatsapp` or `sms` (cooldown + rate-limited).
+- `POST /auth/whatsapp/link/verify` — verifies OTP within expiry & attempt limit; creates verified `WhatsAppAccount`; rejects duplicate `phoneE164` with `409 CONFLICT`; logs `authorize`.
+- `GET /users`, `PATCH /users/:id/role`, `PATCH /users/:id/status`, `PUT /users/:id/hod-branches` — Admin-only (`users.manage`, `platform.manage`); logs `authorize`.
+- `POST /teacher-approvals/request`, `POST /teacher-approvals/:id/approve`, `POST /teacher-approvals/:id/reject` — scoped to Admin or HOD (`hod_branches`); logs `authorize`/`reject`.
+- `POST /enrollments/:id/verify`, `POST /enrollments/:id/reject` — scoped to Teacher (assigned section + approved teacher) or HOD (authorized branch) or Admin; logs `authorize`/`reject`.
+
+**Phase 2 Acceptance Criteria:**
+
+- Each role sees and acts only within its server-resolved scope; cross-branch HOD actions and unassigned-section teacher actions return `403 FORBIDDEN`.
+- Unverified students and unapproved teachers have empty academic scopes and are denied access to class/subject resources (`403 FORBIDDEN`).
+- Google OAuth rejects unverified emails (`email_verified: false`), enforces `state`/`nonce`/PKCE, and syncs `photoUrl`.
+- Session tokens are stored hashed only; revoked or expired sessions immediately return `401 UNAUTHORIZED`.
+- WhatsApp phone linking enforces E.164 normalization, uniqueness (`409` on duplicate), OTP expiry, attempt limits, and resend limits; `whatsapp_sessions` is never used as ownership proof.
+- Audit log records exist for `login`, `logout`, role/branch grants, approvals, rejections, and WhatsApp linking.
+- Automated tests cover all of the above (unit + `npm run test:db` against PostgreSQL).
 
 ### Phase 3 — Academic core
 
-**Depends on:** Phases 1, 2 · **Status:** ⬜ Not started
+**Depends on:** Phases 1, 2 · **Status:** 🟢 Complete
 
 Branch / semester / section CRUD · subject catalog with **stable per-subject color slots** (server-owned, never computed per render) · timetable CRUD and queries · **timetable cell = subject name only, no room number** · "current class" and "next class" resolution by role (student: own class; teacher: own subjects) · timetable API contract shared by web/mobile/WhatsApp.
 
@@ -215,7 +267,7 @@ Branch / semester / section CRUD · subject catalog with **stable per-subject co
 
 ### Phase 4 — File ingestion, validation, OCR & AI
 
-**Depends on:** Phases 1, 3 · **Status:** ⬜ Not started
+**Depends on:** Phases 1, 3 · **Status:** 🟢 Complete · **ADRs:** [ADR-0014](../adr/0014-document-extraction-and-ocr.md), [ADR-0015](../adr/0015-ai-provider-and-acceptance-gate.md)
 
 Upload endpoint (auth, size/type limits, rate limiting) · **quarantine-first** storage path ·
 format validation adapters (PDF, DOCX, PPTX, XLSX, TXT/MD, images) with magic-byte checks ·
@@ -232,7 +284,7 @@ reaped by the cleanup job.
 
 ### Phase 5 — Notes & resources library
 
-**Depends on:** Phases 3, 4 · **Status:** ⬜ Not started
+**Depends on:** Phases 3, 4 · **Status:** 🟢 Complete
 
 Notes created from accepted uploads · tagging to subjects/semesters/branches · visibility and
 scoping per role · relevance rules powering "relevant notes" for a student · listing, filtering,
@@ -314,7 +366,7 @@ depends on them starts.
 | D2  | Database                     | **PostgreSQL + Prisma 7** — relational fit for timetable/enrollment/branch scoping; run locally with `prisma dev` (development) and `embedded-postgres` (tests) | ✅ Decided — [ADR-0010](../adr/0010-postgresql-and-prisma.md)          |
 | D3  | Frontend web stack           | **Next.js 16 (App Router) + React 19 + TypeScript**                                                                                                             | ✅ Decided — [ADR-0002](../adr/0002-web-client-nextjs.md)              |
 | D4  | Mobile stack                 | **Flutter / Dart** — a thin client over the same API                                                                                                            | ✅ Decided — [ADR-0005](../adr/0005-mobile-client-flutter.md)          |
-| D5  | Auth                         | Google OAuth with server-side sessions and role lookup                                                                                                          | ⬜ **Open** — needed in Phase 2                                        |
+| D5  | Auth                         | Google OAuth with PKCE + opaque hashed server-side sessions, role-specific verification, and dedicated WhatsApp OTP linking                                     | ✅ Decided — [ADR-0013](../adr/0013-authentication-and-sessions.md)    |
 | D6  | OCR / extraction engines     | Native parsers first, OCR adapter for scans, one cloud OCR fallback behind the same interface                                                                   | ⬜ **Open** — needed in Phase 4                                        |
 | D7  | AI provider & model          | Provider-agnostic adapter behind the Python AI service; provider chosen in Phase 4                                                                              | ⬜ **Open** — needed in Phase 4                                        |
 | D8  | Storage backend              | S3-compatible in production; local-disk adapter in development — one port, two adapters, no write path into permanent storage                                   | ✅ Decided — [ADR-0012](../adr/0012-storage-backends.md)               |
@@ -357,10 +409,10 @@ or a business-provider integration.
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0 — Repository hygiene                  | 🟢 Complete — Phase 1A: git init on `main`, ignore rules, editor config, README, gitleaks (local hook + CI). **OAuth secret rotation and local file deletion still outstanding.**                                                                                                                                                                                            |
 | 1 — Foundation & architecture decisions | 🟡 In progress — **Phase 1A + 1B + 1C + 1D complete** (monorepo, tooling, ADRs, config module, API skeleton, PostgreSQL schema + migrations, RBAC policy, scoped API accessors, isolated test database, storage adapters with the quarantine/permanent separation, request IDs + validation + pagination + structured logging, CI workflow). Remaining: 1.1 secret rotation. |
-| 2 — Identity, roles & scoped access     | ⬜ 0%                                                                                                                                                                                                                                                                                                                                                                        |
-| 3 — Academic core                       | ⬜ 0%                                                                                                                                                                                                                                                                                                                                                                        |
-| 4 — File ingestion, OCR & AI            | ⬜ 0%                                                                                                                                                                                                                                                                                                                                                                        |
-| 5 — Notes & resources                   | ⬜ 0%                                                                                                                                                                                                                                                                                                                                                                        |
+| 2 — Identity, roles & scoped access     | 🟢 Complete — P2.1–P2.4 (contracts/config, schema/migrations/queries, Google OAuth + sessions + CSRF + `/auth/*`, student/teacher/HOD/Admin verification & WhatsApp OTP linking APIs + minimal web UI)                                                                                                                                                                       |
+| 3 — Academic core                       | 🟢 Complete — Branch/semester/section/subject CRUD, server-owned color slots, timetable CRUD + conflict detection (no room numbers), current/next class resolution, `/timetable` web view                                                                                                                                                                                    |
+| 4 — File ingestion, OCR & AI            | 🟢 Complete — Quarantine-first upload, magic-byte validation, Python extraction (3-page adaptive PDF, DOCX/XLSX/PPTX/TXT), AI acceptance gate, duplicate/version tracking, review queue, authenticated streaming                                                                                                                                                             |
+| 5 — Notes & resources                   | 🟢 Complete — Scoped `/library/*` APIs, `file_bookmarks` migration `20261203220000`, `/notes` web library + inline PDF viewer                                                                                                                                                                                                                                                |
 | 6 — Events, expiry & calendar           | ⬜ 0%                                                                                                                                                                                                                                                                                                                                                                        |
 | 7 — Role dashboards                     | ⬜ 0%                                                                                                                                                                                                                                                                                                                                                                        |
 | 8 — WhatsApp channel                    | ⬜ 0%                                                                                                                                                                                                                                                                                                                                                                        |

@@ -33,8 +33,12 @@ export async function resolvePrincipal(
         include: { branch: { include: { college: true } } },
       },
       enrollments: {
-        where: { status: "active" },
+        where: { status: "active", verificationStatus: "verified" },
         include: { section: { include: { subjectLinks: true, branch: true } } },
+      },
+      teacherApprovals: {
+        where: { status: "approved" },
+        select: { branchId: true },
       },
       teaching: {
         include: { section: { include: { branch: true } } },
@@ -45,8 +49,8 @@ export async function resolvePrincipal(
   if (user === null) {
     throw new PrincipalResolutionError(`Unknown user "${userId}"`);
   }
-  if (!user.isActive) {
-    throw new PrincipalResolutionError(`User "${userId}" is deactivated`);
+  if (!user.isActive || user.accountStatus !== "active") {
+    throw new PrincipalResolutionError(`User "${userId}" is not active`);
   }
 
   const role = user.role.name as Role;
@@ -65,14 +69,18 @@ export async function resolvePrincipal(
   }
 
   if (role === "teacher") {
+    const approvedBranchIds = new Set(user.teacherApprovals.map((approval) => approval.branchId));
+    const approvedTeaching = user.teaching.filter((assignment) =>
+      approvedBranchIds.has(assignment.section.branchId),
+    );
     return createPrincipal({
       userId: user.id,
       role,
-      subjectIds: unique(user.teaching.map((assignment) => assignment.subjectId)),
-      sectionIds: unique(user.teaching.map((assignment) => assignment.sectionId)),
-      semesterIds: unique(user.teaching.map((assignment) => assignment.semesterId)),
-      branchIds: unique(user.teaching.map((assignment) => assignment.section.branchId)),
-      collegeIds: unique(user.teaching.map((assignment) => assignment.section.branch.collegeId)),
+      subjectIds: unique(approvedTeaching.map((assignment) => assignment.subjectId)),
+      sectionIds: unique(approvedTeaching.map((assignment) => assignment.sectionId)),
+      semesterIds: unique(approvedTeaching.map((assignment) => assignment.semesterId)),
+      branchIds: unique(approvedTeaching.map((assignment) => assignment.section.branchId)),
+      collegeIds: unique(approvedTeaching.map((assignment) => assignment.section.branch.collegeId)),
     });
   }
 

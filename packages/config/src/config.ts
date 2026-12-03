@@ -66,6 +66,17 @@ export interface AiConfig {
   readonly timeoutSeconds: number;
 }
 
+export interface AuthConfig {
+  readonly googleRedirectUri: string;
+  readonly sessionCookieName: string;
+  readonly sessionTtlHours: number;
+  readonly oauthTransactionTtlMinutes: number;
+  readonly otpTtlMinutes: number;
+  readonly otpMaxAttempts: number;
+  readonly otpResendCooldownSeconds: number;
+  readonly otpMaxResends: number;
+}
+
 export interface AppConfig {
   readonly nodeEnv: NodeEnv;
   readonly logLevel: LogLevel;
@@ -73,6 +84,7 @@ export interface AppConfig {
   readonly storage: StorageConfig;
   readonly pagination: PaginationConfig;
   readonly ai: AiConfig;
+  readonly auth: AuthConfig;
 }
 
 /**
@@ -114,6 +126,16 @@ export function buildConfig(env: AppEnv): AppConfig {
     ai: {
       baseUrl: env.AI_SERVICE_URL,
       timeoutSeconds: env.AI_REQUEST_TIMEOUT_SECONDS,
+    },
+    auth: {
+      googleRedirectUri: env.GOOGLE_REDIRECT_URI,
+      sessionCookieName: env.SESSION_COOKIE_NAME,
+      sessionTtlHours: env.SESSION_TTL_HOURS,
+      oauthTransactionTtlMinutes: env.OAUTH_TRANSACTION_TTL_MINUTES,
+      otpTtlMinutes: env.OTP_TTL_MINUTES,
+      otpMaxAttempts: env.OTP_MAX_ATTEMPTS,
+      otpResendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
+      otpMaxResends: env.OTP_MAX_RESENDS,
     },
   };
 }

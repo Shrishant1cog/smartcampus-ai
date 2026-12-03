@@ -1,6 +1,31 @@
-import { loadConfig } from "@smartcampus/config";
+import { loadAuthSecrets, loadConfig } from "@smartcampus/config";
+import { createDatabaseClientFromEnv } from "@smartcampus/database";
+import { HttpAiServiceAdapter, MagicByteValidationAdapter } from "@smartcampus/ingest";
+import { FileStorageService, LocalFileSystemStorage } from "@smartcampus/storage";
 import { createApp } from "./app.js";
+import {
+  GoogleOAuthProviderAdapter,
+  UnconfiguredOAuthProviderAdapter,
+} from "./auth/google-oauth.js";
+import {
+  UnconfiguredOtpDeliveryAdapter,
+  WhatsAppCloudOtpDeliveryAdapter,
+} from "./auth/otp-delivery.js";
+import { createSessionMiddleware } from "./auth/session-middleware.js";
 import { createLogger } from "./lib/logger.js";
+import { createAcademicRouter } from "./routes/academic.js";
+import { createAdminRouter } from "./routes/admin.js";
+import { createApprovalsRouter } from "./routes/approvals.js";
+import { createAuthRouter } from "./routes/auth.js";
+import { createEventsRouter } from "./routes/events.js";
+import { createFilesRouter } from "./routes/files.js";
+import { createLibraryRouter } from "./routes/library.js";
+import { createNotificationsRouter } from "./routes/notifications.js";
+import { createOnboardingRouter } from "./routes/onboarding.js";
+import { createTimetableRouter } from "./routes/timetable.js";
+import { createWhatsAppLinkRouter } from "./routes/whatsapp-link.js";
+import { createWhatsAppWebhookRouter } from "./routes/whatsapp-webhook.js";
+import { IngestionPipelineService } from "./services/ingestion.js";
 
 const SERVICE_NAME = "api";
 const VERSION = "0.1.0";
@@ -9,7 +34,100 @@ function main(): void {
   // The whole configuration is read and validated once, here. Nothing else
   // in the process touches `process.env` (AGENTS.md §9).
   const config = loadConfig();
+  const authSecrets = loadAuthSecrets();
   const logger = createLogger(SERVICE_NAME, config.logLevel);
+  const prisma = createDatabaseClientFromEnv();
+
+  const oauthAdapter =
+    authSecrets.googleClientId !== undefined && authSecrets.googleClientSecret !== undefined
+      ? new GoogleOAuthProviderAdapter({
+          clientId: authSecrets.googleClientId,
+          clientSecret: authSecrets.googleClientSecret,
+        })
+      : new UnconfiguredOAuthProviderAdapter();
+
+  const sessionMiddleware = createSessionMiddleware({
+    prisma,
+    sessionCookieName: config.auth.sessionCookieName,
+  });
+
+  const whatsappToken = process.env["WHATSAPP_TOKEN"]?.trim();
+  const whatsappPhoneId = process.env["WHATSAPP_PHONE_NUMBER_ID"]?.trim();
+  const otpDeliveryAdapter =
+    whatsappToken !== undefined &&
+    whatsappToken !== "" &&
+    whatsappPhoneId !== undefined &&
+    whatsappPhoneId !== ""
+      ? new WhatsAppCloudOtpDeliveryAdapter({
+          accessToken: whatsappToken,
+          phoneNumberId: whatsappPhoneId,
+        })
+      : new UnconfiguredOtpDeliveryAdapter();
+
+  const authRouter = createAuthRouter({
+    prisma,
+    oauthAdapter,
+    googleRedirectUri: config.auth.googleRedirectUri,
+    webOrigin: config.api.webOrigin,
+    sessionCookieName: config.auth.sessionCookieName,
+    sessionTtlHours: config.auth.sessionTtlHours,
+    oauthTransactionTtlMinutes: config.auth.oauthTransactionTtlMinutes,
+    isProduction: config.nodeEnv === "production",
+  });
+
+  const onboardingRouter = createOnboardingRouter({ prisma, webOrigin: config.api.webOrigin });
+  const approvalsRouter = createApprovalsRouter({ prisma, webOrigin: config.api.webOrigin });
+  const adminRouter = createAdminRouter({ prisma, webOrigin: config.api.webOrigin });
+  const academicRouter = createAcademicRouter({ prisma, webOrigin: config.api.webOrigin });
+  const timetableRouter = createTimetableRouter({ prisma, webOrigin: config.api.webOrigin });
+
+  const storageAdapter = new LocalFileSystemStorage({
+    quarantineRoot: config.storage.local.quarantineRoot,
+    permanentRoot: config.storage.local.permanentRoot,
+  });
+  const storageService = new FileStorageService({
+    adapter: storageAdapter,
+    temporaryTtlHours: config.storage.temporaryTtlHours,
+  });
+  const ingestionService = new IngestionPipelineService({
+    prisma,
+    storage: storageService,
+    validator: new MagicByteValidationAdapter({ maxUploadBytes: config.storage.maxUploadBytes }),
+    analyzer: new HttpAiServiceAdapter({
+      baseUrl: config.ai.baseUrl,
+      timeoutSeconds: config.ai.timeoutSeconds,
+    }),
+  });
+  const filesRouter = createFilesRouter({
+    prisma,
+    storage: storageService,
+    ingestion: ingestionService,
+    maxUploadBytes: config.storage.maxUploadBytes,
+    webOrigin: config.api.webOrigin,
+  });
+  const libraryRouter = createLibraryRouter({ prisma, webOrigin: config.api.webOrigin });
+  const eventsRouter = createEventsRouter({ prisma, webOrigin: config.api.webOrigin });
+  const notificationsRouter = createNotificationsRouter({
+    prisma,
+    webOrigin: config.api.webOrigin,
+  });
+  const whatsappWebhookRouter = createWhatsAppWebhookRouter({
+    prisma,
+    verifyToken: process.env["WHATSAPP_WEBHOOK_VERIFY_TOKEN"],
+    appSecret: process.env["WHATSAPP_APP_SECRET"],
+    ingestion: ingestionService,
+  });
+
+  const whatsappLinkRouter = createWhatsAppLinkRouter({
+    prisma,
+    otpDeliveryAdapter,
+    otpHmacSecret: authSecrets.otpHmacSecret,
+    otpTtlMinutes: config.auth.otpTtlMinutes,
+    otpMaxAttempts: config.auth.otpMaxAttempts,
+    otpResendCooldownSeconds: config.auth.otpResendCooldownSeconds,
+    otpMaxResends: config.auth.otpMaxResends,
+    webOrigin: config.api.webOrigin,
+  });
 
   const app = createApp({
     serviceName: SERVICE_NAME,
@@ -18,6 +136,21 @@ function main(): void {
     logLevel: config.logLevel,
     requestIdHeader: config.api.requestIdHeader,
     bodyLimitBytes: config.api.bodyLimitBytes,
+    sessionMiddleware,
+    routers: [
+      authRouter,
+      onboardingRouter,
+      approvalsRouter,
+      adminRouter,
+      academicRouter,
+      timetableRouter,
+      filesRouter,
+      libraryRouter,
+      eventsRouter,
+      notificationsRouter,
+      whatsappLinkRouter,
+      whatsappWebhookRouter,
+    ],
   });
 
   const server = app.listen(config.api.port, config.api.host, () => {
@@ -31,7 +164,9 @@ function main(): void {
   const shutdown = (signal: string): void => {
     logger.info("shutting down", { signal });
     server.close(() => {
-      process.exit(0);
+      void prisma.$disconnect().finally(() => {
+        process.exit(0);
+      });
     });
   };
 

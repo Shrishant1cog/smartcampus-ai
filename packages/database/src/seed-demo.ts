@@ -157,6 +157,18 @@ export async function seedDemoData(prisma: PrismaClient): Promise<void> {
     });
   }
 
+  await prisma.teacherApproval.upsert({
+    where: { teacherId_branchId: { teacherId: teacher.id, branchId: cse.id } },
+    update: { status: "approved", decidedById: hod.id },
+    create: {
+      teacherId: teacher.id,
+      branchId: cse.id,
+      status: "approved",
+      decidedById: hod.id,
+      decidedAt: new Date(),
+    },
+  });
+
   await prisma.teacherAssignment.upsert({
     where: {
       teacherId_subjectId_sectionId: {
@@ -176,8 +188,15 @@ export async function seedDemoData(prisma: PrismaClient): Promise<void> {
 
   await prisma.enrollment.upsert({
     where: { studentId_sectionId: { studentId: student.id, sectionId: section.id } },
-    update: { status: "active" },
-    create: { studentId: student.id, sectionId: section.id, status: "active" },
+    update: { status: "active", verificationStatus: "verified", verifiedById: teacher.id },
+    create: {
+      studentId: student.id,
+      sectionId: section.id,
+      status: "active",
+      verificationStatus: "verified",
+      verifiedById: teacher.id,
+      verifiedAt: new Date(),
+    },
   });
 
   const timetableExists = await prisma.timetableEntry.count({

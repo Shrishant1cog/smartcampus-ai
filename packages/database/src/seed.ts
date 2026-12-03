@@ -42,26 +42,24 @@ export const COLOR_SLOT_DEFINITIONS = [
   { slot: 12, name: "slate", hexColor: "#475569" },
 ] as const;
 
-/** Seed the four roles. Idempotent: existing roles keep their id. */
+/** Seed the four roles. Idempotent and safe under concurrent test workers. */
 export async function seedRoles(prisma: PrismaClient): Promise<void> {
-  for (const role of ROLE_DEFINITIONS) {
-    await prisma.role.upsert({
-      where: { name: role.name },
-      update: { description: role.description },
-      create: { name: role.name, description: role.description },
-    });
-  }
+  await prisma.role.createMany({
+    data: ROLE_DEFINITIONS.map((role) => ({ name: role.name, description: role.description })),
+    skipDuplicates: true,
+  });
 }
 
-/** Seed the stable subject colour slots. Idempotent. */
+/** Seed the stable subject colour slots. Idempotent and safe under concurrent test workers. */
 export async function seedSubjectColorSlots(prisma: PrismaClient): Promise<void> {
-  for (const slot of COLOR_SLOT_DEFINITIONS) {
-    await prisma.subjectColorSlot.upsert({
-      where: { slot: slot.slot },
-      update: { name: slot.name, hexColor: slot.hexColor },
-      create: { slot: slot.slot, name: slot.name, hexColor: slot.hexColor },
-    });
-  }
+  await prisma.subjectColorSlot.createMany({
+    data: COLOR_SLOT_DEFINITIONS.map((slot) => ({
+      slot: slot.slot,
+      name: slot.name,
+      hexColor: slot.hexColor,
+    })),
+    skipDuplicates: true,
+  });
 }
 
 /** Seed everything a fresh database needs. */

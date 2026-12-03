@@ -1,76 +1,137 @@
 import { scopeFilterFor, type AuthPrincipal } from "@smartcampus/auth";
+import type { EventDto, EventStatusDto, EventTypeDto } from "@smartcampus/contracts";
 import { scopeWhere, type Prisma, type PrismaClient } from "@smartcampus/database";
 
-/**
- * Events carry an explicit expiry boundary.
- *
- * Expired events stay in the database (history, audit, reporting) but leave
- * the normal dashboards. The filter lives here, on the server: clients never
- * decide what is expired (AGENTS.md §7).
- */
 export interface ListVisibleEventsOptions {
-  /**
-   * Include expired events. Only for explicit historical or reporting
-   * queries — never the default.
-   */
   readonly includeExpired?: boolean;
+  readonly includeUnpublished?: boolean;
+  readonly type?: EventTypeDto;
+  readonly status?: EventStatusDto;
   readonly branchId?: string;
+  readonly semesterId?: string;
   readonly subjectId?: string;
   readonly sectionId?: string;
+  readonly from?: Date;
+  readonly to?: Date;
   readonly limit?: number;
+  readonly now?: Date;
 }
-
-const DEFAULT_LIMIT = 50;
 
 const EVENT_SELECT = {
   id: true,
   title: true,
   description: true,
   type: true,
+  status: true,
   branchId: true,
+  semesterId: true,
   subjectId: true,
   sectionId: true,
+  location: true,
+  organizer: true,
+  isPostponed: true,
   startsAt: true,
   endsAt: true,
   expiresAt: true,
   createdById: true,
-  subject: { select: { id: true, name: true, code: true, colorSlotId: true } },
+  approvedById: true,
+  approvedAt: true,
+  subject: {
+    select: {
+      id: true,
+      name: true,
+      code: true,
+      colorSlotId: true,
+    },
+  },
 } satisfies Prisma.EventSelect;
 
-/** An event as the API returns it. */
-export type VisibleEvent = Prisma.EventGetPayload<{ select: typeof EVENT_SELECT }>;
+export type RawVisibleEvent = Prisma.EventGetPayload<{ select: typeof EVENT_SELECT }>;
 
-/** Events the caller is allowed to see, soonest first. */
+export function toEventDto(row: RawVisibleEvent, now = new Date()): EventDto {
+  const isExpired = row.status === "expired" || (row.expiresAt !== null && row.expiresAt <= now);
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    type: row.type,
+    status: row.status,
+    branchId: row.branchId,
+    semesterId: row.semesterId,
+    subjectId: row.subjectId,
+    sectionId: row.sectionId,
+    location: row.location,
+    organizer: row.organizer,
+    isPostponed: row.isPostponed,
+    startsAt: row.startsAt.toISOString(),
+    endsAt: row.endsAt?.toISOString() ?? null,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+    isExpired,
+    createdById: row.createdById,
+    approvedById: row.approvedById,
+    approvedAt: row.approvedAt?.toISOString() ?? null,
+    subject: row.subject,
+  };
+}
+
 export async function listVisibleEvents(
   prisma: PrismaClient,
   principal: AuthPrincipal,
   options: ListVisibleEventsOptions = {},
-): Promise<VisibleEvent[]> {
-  const scope = scopeFilterFor(principal, "events.read");
+): Promise<EventDto[]> {
+  const now = options.now ?? new Date();
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+  const scope = scopeWhere<Prisma.EventWhereInput>(scopeFilterFor(principal, "events.read"), {
+    branch: "branchId",
+    subject: "subjectId",
+    section: "sectionId",
+    semester: "semesterId",
+    nullable: ["subject", "section"],
+  });
 
-  const clauses: Prisma.EventWhereInput[] = [
-    scopeWhere<Prisma.EventWhereInput>(scope, {
-      owner: "createdById",
-      branch: "branchId",
-      subject: "subjectId",
-      section: "sectionId",
-      nullable: ["subject", "section"],
-    }),
-  ];
+  const andClauses: Prisma.EventWhereInput[] = [scope];
 
   if (options.includeExpired !== true) {
-    const now = new Date();
-    clauses.push({ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] });
+    andClauses.push({
+      status: { not: "expired" },
+      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+    });
   }
 
-  if (options.branchId !== undefined) clauses.push({ branchId: options.branchId });
-  if (options.subjectId !== undefined) clauses.push({ subjectId: options.subjectId });
-  if (options.sectionId !== undefined) clauses.push({ sectionId: options.sectionId });
+  if (options.status !== undefined) {
+    andClauses.push({ status: options.status });
+  } else if (options.includeUnpublished !== true) {
+    andClauses.push({ status: "published" });
+  }
 
-  return prisma.event.findMany({
-    where: { AND: clauses },
-    orderBy: { startsAt: "asc" },
-    take: options.limit ?? DEFAULT_LIMIT,
+  if (options.type !== undefined) {
+    andClauses.push({ type: options.type });
+  }
+  if (options.branchId !== undefined) {
+    andClauses.push({ branchId: options.branchId });
+  }
+  if (options.semesterId !== undefined) {
+    andClauses.push({ semesterId: options.semesterId });
+  }
+  if (options.subjectId !== undefined) {
+    andClauses.push({ subjectId: options.subjectId });
+  }
+  if (options.sectionId !== undefined) {
+    andClauses.push({ sectionId: options.sectionId });
+  }
+  if (options.from !== undefined) {
+    andClauses.push({ startsAt: { gte: options.from } });
+  }
+  if (options.to !== undefined) {
+    andClauses.push({ startsAt: { lte: options.to } });
+  }
+
+  const rows = await prisma.event.findMany({
+    where: { AND: andClauses },
     select: EVENT_SELECT,
+    orderBy: { startsAt: "asc" },
+    take: limit,
   });
+
+  return rows.map((row) => toEventDto(row, now));
 }

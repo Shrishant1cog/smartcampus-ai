@@ -17,6 +17,7 @@
   ],
   "scripts": {
     "build": "tsc -b",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.test.json"
   }
 }

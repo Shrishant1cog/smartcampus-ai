@@ -36,12 +36,16 @@ describe("buildConfig", () => {
       loadEnv({
         GOOGLE_CLIENT_SECRET: "super-secret-value",
         AI_API_KEY: "another-secret",
+        OTP_HMAC_SECRET: "otp-secret-value-at-least-32-chars",
       }),
     );
 
     const serialised = JSON.stringify(config);
     assert.equal(serialised.includes("super-secret-value"), false);
     assert.equal(serialised.includes("another-secret"), false);
+    assert.equal(serialised.includes("otp-secret-value"), false);
+    assert.equal(config.auth.sessionCookieName, "smartcampus_session");
+    assert.equal(config.auth.otpMaxAttempts, 5);
   });
 });
 

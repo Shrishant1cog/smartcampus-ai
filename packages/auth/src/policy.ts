@@ -64,6 +64,12 @@ export const CAPABILITIES = [
   "ai.queue.read",
   /** Accept or reject an item in the AI review queue. */
   "ai.queue.decide",
+  /** Verify or reject student enrollment registrations. */
+  "students.verify",
+  /** Approve or reject teacher branch access requests. */
+  "teachers.approve",
+  /** Create or update semesters, sections, and subjects within scope. */
+  "academics.manage",
   /** Read the audit trail. */
   "audit.read",
 ] as const;
@@ -143,6 +149,9 @@ export const ROLE_POLICIES: Readonly<Record<Role, readonly PolicyRule[]>> = {
     { capability: "events.write", scope: "branch" },
     { capability: "ai.queue.read", scope: "branch" },
     { capability: "ai.queue.decide", scope: "branch" },
+    { capability: "students.verify", scope: "branch" },
+    { capability: "teachers.approve", scope: "branch" },
+    { capability: "academics.manage", scope: "branch" },
   ],
   teacher: [
     { capability: "branches.read", scope: "branch" },
@@ -155,6 +164,7 @@ export const ROLE_POLICIES: Readonly<Record<Role, readonly PolicyRule[]>> = {
     { capability: "files.write", scope: "owner" },
     { capability: "events.read", scope: "owner_or_subject" },
     { capability: "events.write", scope: "owner_or_subject" },
+    { capability: "students.verify", scope: "section" },
   ],
   student: [
     { capability: "branches.read", scope: "branch" },

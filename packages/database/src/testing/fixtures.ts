@@ -219,6 +219,25 @@ export async function createTestFixture(prisma: PrismaClient): Promise<TestFixtu
     ],
   });
 
+  await prisma.teacherApproval.create({
+    data: {
+      teacherId: teacher.id,
+      branchId: branchAlpha.id,
+      status: "approved",
+      decidedById: hod.id,
+      decidedAt: new Date(),
+    },
+  });
+  await prisma.teacherApproval.create({
+    data: {
+      teacherId: otherTeacher.id,
+      branchId: branchBeta.id,
+      status: "approved",
+      decidedById: admin.id,
+      decidedAt: new Date(),
+    },
+  });
+
   await prisma.teacherAssignment.create({
     data: {
       teacherId: teacher.id,
@@ -237,10 +256,22 @@ export async function createTestFixture(prisma: PrismaClient): Promise<TestFixtu
   });
 
   await prisma.enrollment.create({
-    data: { studentId: student.id, sectionId: sectionAlpha.id },
+    data: {
+      studentId: student.id,
+      sectionId: sectionAlpha.id,
+      verificationStatus: "verified",
+      verifiedById: teacher.id,
+      verifiedAt: new Date(),
+    },
   });
   await prisma.enrollment.create({
-    data: { studentId: otherStudent.id, sectionId: sectionBeta.id },
+    data: {
+      studentId: otherStudent.id,
+      sectionId: sectionBeta.id,
+      verificationStatus: "verified",
+      verifiedById: otherTeacher.id,
+      verifiedAt: new Date(),
+    },
   });
 
   const now = Date.now();

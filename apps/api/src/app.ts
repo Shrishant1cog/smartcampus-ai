@@ -33,6 +33,11 @@ export interface AppOptions extends HealthRouterOptions {
   /** Largest accepted JSON body, in bytes. */
   readonly bodyLimitBytes?: number;
   /**
+   * Optional session authentication middleware, mounted before routes so every
+   * protected route receives `req.auth` and `req.principal`.
+   */
+  readonly sessionMiddleware?: RequestHandler;
+  /**
    * Additional routers, mounted after the built-in ones.
    *
    * The product routes of the later phases are mounted here, so that they
@@ -74,6 +79,7 @@ export function createApp(options: AppOptions): Express {
   app.use(
     cors({
       origin: options.webOrigin,
+      credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization", requestIdHeader],
       exposedHeaders: [requestIdHeader],
@@ -83,6 +89,10 @@ export function createApp(options: AppOptions): Express {
 
   app.use(express.json({ limit: options.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES }));
   app.use(express.urlencoded({ extended: false }));
+
+  if (options.sessionMiddleware !== undefined) {
+    app.use(options.sessionMiddleware);
+  }
 
   app.use(createHealthRouter(options));
 

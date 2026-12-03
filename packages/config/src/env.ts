@@ -45,6 +45,15 @@ export const envSchema = z.object({
 
   AI_SERVICE_URL: z.url().default("http://127.0.0.1:8000"),
   AI_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(60),
+
+  GOOGLE_REDIRECT_URI: z.url().default("http://localhost:4000/auth/google/callback"),
+  SESSION_COOKIE_NAME: z.string().min(1).default("smartcampus_session"),
+  SESSION_TTL_HOURS: z.coerce.number().int().positive().max(720).default(168),
+  OAUTH_TRANSACTION_TTL_MINUTES: z.coerce.number().int().positive().max(30).default(10),
+  OTP_TTL_MINUTES: z.coerce.number().int().positive().max(30).default(10),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+  OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(300).default(60),
+  OTP_MAX_RESENDS: z.coerce.number().int().min(1).max(10).default(3),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

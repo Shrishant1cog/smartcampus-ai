@@ -81,4 +81,65 @@ describeWithDatabase("resolvePrincipal", () => {
     });
     await assert.rejects(() => resolvePrincipal(prisma, deactivated.id), PrincipalResolutionError);
   });
+
+  it("rejects a suspended user", async () => {
+    const suspended = await prisma.user.create({
+      data: {
+        email: `suspended-${fixture.suffix}@test.local`,
+        name: "Suspended",
+        roleId: (await prisma.role.findUniqueOrThrow({ where: { name: "teacher" } })).id,
+        accountStatus: "suspended",
+      },
+    });
+    await assert.rejects(() => resolvePrincipal(prisma, suspended.id), PrincipalResolutionError);
+  });
+
+  it("gives an unverified student empty academic scope", async () => {
+    const studentRole = await prisma.role.findUniqueOrThrow({ where: { name: "student" } });
+    const unverifiedStudent = await prisma.user.create({
+      data: {
+        email: `unverified-student-${fixture.suffix}@test.local`,
+        name: "Unverified Student",
+        roleId: studentRole.id,
+      },
+    });
+    await prisma.enrollment.create({
+      data: {
+        studentId: unverifiedStudent.id,
+        sectionId: fixture.sectionAlphaId,
+        verificationStatus: "pending",
+      },
+    });
+
+    const principal = await resolvePrincipal(prisma, unverifiedStudent.id);
+    assert.equal(principal.role, "student");
+    assert.deepEqual([...principal.sectionIds], []);
+    assert.deepEqual([...principal.subjectIds], []);
+    assert.deepEqual([...principal.branchIds], []);
+  });
+
+  it("gives an unapproved teacher empty academic scope", async () => {
+    const teacherRole = await prisma.role.findUniqueOrThrow({ where: { name: "teacher" } });
+    const unapprovedTeacher = await prisma.user.create({
+      data: {
+        email: `unapproved-teacher-${fixture.suffix}@test.local`,
+        name: "Unapproved Teacher",
+        roleId: teacherRole.id,
+      },
+    });
+    await prisma.teacherAssignment.create({
+      data: {
+        teacherId: unapprovedTeacher.id,
+        subjectId: fixture.subjectAssignedId,
+        sectionId: fixture.sectionAlphaId,
+        semesterId: fixture.semesterAlphaId,
+      },
+    });
+
+    const principal = await resolvePrincipal(prisma, unapprovedTeacher.id);
+    assert.equal(principal.role, "teacher");
+    assert.deepEqual([...principal.subjectIds], []);
+    assert.deepEqual([...principal.sectionIds], []);
+    assert.deepEqual([...principal.branchIds], []);
+  });
 });

@@ -15,9 +15,11 @@ import { failure } from "@smartcampus/contracts";
  * API fails closed.
  */
 
-/** The identity of the caller, set by the (Phase 2) session middleware. */
+/** The identity of the caller, set by the Phase 2 session middleware. */
 export interface AuthContext {
   readonly userId: string;
+  readonly sessionId?: string;
+  readonly authMethod?: "cookie" | "bearer";
 }
 
 /** A request that may carry an identity and a resolved principal. */
@@ -53,12 +55,16 @@ export function requireCapability(options: RequireCapabilityOptions): RequestHan
     }
 
     let principal: AuthPrincipal;
-    try {
-      principal = await options.resolvePrincipal(userId);
-    } catch {
-      // An unknown or deactivated user is not authenticated.
-      res.status(401).json(failure("UNAUTHORIZED", "Authentication is required"));
-      return;
+    if (request.principal !== undefined && request.principal.userId === userId) {
+      principal = request.principal;
+    } else {
+      try {
+        principal = await options.resolvePrincipal(userId);
+      } catch {
+        // An unknown or deactivated/suspended user is not authenticated.
+        res.status(401).json(failure("UNAUTHORIZED", "Authentication is required"));
+        return;
+      }
     }
 
     if (!canAccess(principal, options.capability)) {
