@@ -1,8 +1,17 @@
-import { loadAuthSecrets, loadConfig } from "@smartcampus/config";
-import { createDatabaseClientFromEnv } from "@smartcampus/database";
+import {
+  loadAuthSecrets,
+  loadConfig,
+  loadSmtpConfig,
+  loadWhatsAppSessionMasterKey,
+} from "@smartcampus/config";
+import { createDatabaseClientFromEnv, loadDatabaseEnv } from "@smartcampus/database";
 import { HttpAiServiceAdapter, MagicByteValidationAdapter } from "@smartcampus/ingest";
 import { FileStorageService, LocalFileSystemStorage } from "@smartcampus/storage";
 import { createApp } from "./app.js";
+import {
+  ConsoleFallbackEmailDeliveryAdapter,
+  SmtpEmailDeliveryAdapter,
+} from "./auth/email-delivery.js";
 import {
   GoogleOAuthProviderAdapter,
   UnconfiguredOAuthProviderAdapter,
@@ -10,10 +19,13 @@ import {
 import {
   UnconfiguredOtpDeliveryAdapter,
   WhatsAppCloudOtpDeliveryAdapter,
+  WhatsAppTransportOtpDeliveryAdapter,
 } from "./auth/otp-delivery.js";
 import { createSessionMiddleware } from "./auth/session-middleware.js";
 import { createLogger } from "./lib/logger.js";
 import { createAcademicRouter } from "./routes/academic.js";
+import { createAdminAiRouter } from "./routes/admin-ai.js";
+import { createAdminWhatsAppRouter } from "./routes/admin-whatsapp.js";
 import { createAdminRouter } from "./routes/admin.js";
 import { createApprovalsRouter } from "./routes/approvals.js";
 import { createAuthRouter } from "./routes/auth.js";
@@ -25,21 +37,21 @@ import { createOnboardingRouter } from "./routes/onboarding.js";
 import { createTimetableRouter } from "./routes/timetable.js";
 import { createWhatsAppLinkRouter } from "./routes/whatsapp-link.js";
 import { createWhatsAppWebhookRouter } from "./routes/whatsapp-webhook.js";
+import { AiRouterService } from "./services/ai-router.js";
+import { BaileysWhatsAppManager } from "./services/baileys-whatsapp.js";
 import { IngestionPipelineService } from "./services/ingestion.js";
 import {
   FcmPushNotificationAdapter,
   NoopPushNotificationAdapter,
   startReminderScheduler,
 } from "./services/notifications.js";
-import {
-  MetaWhatsAppOutboundAdapter,
-  NoopWhatsAppOutboundAdapter,
-} from "./services/whatsapp-bot.js";
+import { MetaWhatsAppOutboundAdapter } from "./services/whatsapp-bot.js";
 
 const SERVICE_NAME = "api";
 const VERSION = "0.1.0";
 
 function main(): void {
+  loadDatabaseEnv();
   // The whole configuration is read and validated once, here. Nothing else
   // in the process touches `process.env` (AGENTS.md §9).
   const config = loadConfig();
@@ -62,7 +74,7 @@ function main(): void {
 
   const whatsappToken = process.env["WHATSAPP_TOKEN"]?.trim();
   const whatsappPhoneId = process.env["WHATSAPP_PHONE_NUMBER_ID"]?.trim();
-  const otpDeliveryAdapter =
+  const metaOtpFallback =
     whatsappToken !== undefined &&
     whatsappToken !== "" &&
     whatsappPhoneId !== undefined &&
@@ -71,11 +83,17 @@ function main(): void {
           accessToken: whatsappToken,
           phoneNumberId: whatsappPhoneId,
         })
-      : new UnconfiguredOtpDeliveryAdapter();
+      : undefined;
+
+  const smtpConfig = loadSmtpConfig();
+  const emailDeliveryAdapter = smtpConfig
+    ? new SmtpEmailDeliveryAdapter(smtpConfig)
+    : new ConsoleFallbackEmailDeliveryAdapter();
 
   const authRouter = createAuthRouter({
     prisma,
     oauthAdapter,
+    emailDeliveryAdapter,
     googleRedirectUri: config.auth.googleRedirectUri,
     webOrigin: config.api.webOrigin,
     sessionCookieName: config.auth.sessionCookieName,
@@ -86,7 +104,11 @@ function main(): void {
 
   const onboardingRouter = createOnboardingRouter({ prisma, webOrigin: config.api.webOrigin });
   const approvalsRouter = createApprovalsRouter({ prisma, webOrigin: config.api.webOrigin });
-  const adminRouter = createAdminRouter({ prisma, webOrigin: config.api.webOrigin });
+  const adminRouter = createAdminRouter({
+    prisma,
+    webOrigin: config.api.webOrigin,
+    aiServiceUrl: config.ai.baseUrl,
+  });
   const academicRouter = createAcademicRouter({ prisma, webOrigin: config.api.webOrigin });
   const timetableRouter = createTimetableRouter({ prisma, webOrigin: config.api.webOrigin });
 
@@ -98,6 +120,13 @@ function main(): void {
     adapter: storageAdapter,
     temporaryTtlHours: config.storage.temporaryTtlHours,
   });
+  const aiRouter = new AiRouterService({ prisma });
+  const adminAiRouter = createAdminAiRouter({
+    prisma,
+    webOrigin: config.api.webOrigin,
+    routerService: aiRouter,
+  });
+
   const ingestionService = new IngestionPipelineService({
     prisma,
     storage: storageService,
@@ -106,6 +135,7 @@ function main(): void {
       baseUrl: config.ai.baseUrl,
       timeoutSeconds: config.ai.timeoutSeconds,
     }),
+    aiRouter,
   });
   const filesRouter = createFilesRouter({
     prisma,
@@ -115,6 +145,24 @@ function main(): void {
     webOrigin: config.api.webOrigin,
   });
   const pushAdapter = FcmPushNotificationAdapter.fromEnv() ?? new NoopPushNotificationAdapter();
+  const baileysManager = new BaileysWhatsAppManager({
+    prisma,
+    masterKey: loadWhatsAppSessionMasterKey(),
+    logger,
+    maxUploadBytes: config.storage.maxUploadBytes,
+    pushAdapter,
+    ingestion: ingestionService,
+    aiRouter,
+  });
+  const adminWhatsAppRouter = createAdminWhatsAppRouter({
+    prisma,
+    webOrigin: config.api.webOrigin,
+    manager: baileysManager,
+  });
+  const otpDeliveryAdapter = new WhatsAppTransportOtpDeliveryAdapter(
+    baileysManager,
+    metaOtpFallback ?? new UnconfiguredOtpDeliveryAdapter(),
+  );
   const whatsappOutbound =
     whatsappToken !== undefined &&
     whatsappToken !== "" &&
@@ -124,7 +172,7 @@ function main(): void {
           accessToken: whatsappToken,
           phoneNumberId: whatsappPhoneId,
         })
-      : new NoopWhatsAppOutboundAdapter();
+      : baileysManager;
 
   const libraryRouter = createLibraryRouter({ prisma, webOrigin: config.api.webOrigin });
   const eventsRouter = createEventsRouter({
@@ -142,6 +190,7 @@ function main(): void {
     verifyToken:
       process.env["WHATSAPP_VERIFY_TOKEN"] ?? process.env["WHATSAPP_WEBHOOK_VERIFY_TOKEN"],
     appSecret: process.env["WHATSAPP_APP_SECRET"],
+    isProduction: config.nodeEnv === "production",
     outbound: whatsappOutbound,
     pushAdapter,
     ingestion: ingestionService,
@@ -171,6 +220,8 @@ function main(): void {
       onboardingRouter,
       approvalsRouter,
       adminRouter,
+      adminAiRouter,
+      adminWhatsAppRouter,
       academicRouter,
       timetableRouter,
       filesRouter,
@@ -198,11 +249,13 @@ function main(): void {
       port: config.api.port,
       nodeEnv: config.nodeEnv,
     });
+    void baileysManager.restoreIfSessionExists();
   });
 
   const shutdown = (signal: string): void => {
     logger.info("shutting down", { signal });
     reminderScheduler.stop();
+    void baileysManager.shutdown();
     server.close(() => {
       void prisma.$disconnect().finally(() => {
         process.exit(0);

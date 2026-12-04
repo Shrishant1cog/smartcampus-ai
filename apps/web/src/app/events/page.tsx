@@ -16,9 +16,12 @@ import {
   fetchOnboardingCatalog,
   updateEvent,
 } from "../../lib/api";
+import { SignInButton } from "../../components/SignInButton";
+import { DEMO_EVENTS } from "../../lib/demo-data";
 
 export default function EventsPage() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
+  const [loading, setLoading] = useState(true);
   const [events, setEvents] = useState<EventDto[]>([]);
   const [history, setHistory] = useState<EventDto[]>([]);
   const [tab, setTab] = useState<"active" | "history">("active");
@@ -36,28 +39,27 @@ export default function EventsPage() {
 
   const loadData = useCallback(
     async (selectedType: EventTypeDto | "") => {
-      const [evRes, meRes, catRes] = await Promise.all([
+      const meRes = await fetchCurrentUser();
+      if (!meRes.ok) {
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+      const me = meRes.data.user;
+      setUser(me);
+      const [evRes, catRes] = await Promise.all([
         fetchEvents({
           type: selectedType || undefined,
-          includeUnpublished: true,
+          includeUnpublished: me.role !== "student",
         }),
-        fetchCurrentUser(),
         fetchOnboardingCatalog(),
       ]);
       if (evRes.ok) {
         setEvents(evRes.data.events);
-      } else {
-        // Students cannot request includeUnpublished; retry without it
-        const studentRes = await fetchEvents({ type: selectedType || undefined });
-        if (studentRes.ok) setEvents(studentRes.data.events);
       }
-      if (meRes.ok) {
-        const me = meRes.data.user;
-        setUser(me);
-        if (me.role !== "student") {
-          const histRes = await fetchEventHistory();
-          if (histRes.ok) setHistory(histRes.data.events);
-        }
+      if (me.role !== "student") {
+        const histRes = await fetchEventHistory();
+        if (histRes.ok) setHistory(histRes.data.events);
       }
       if (catRes.ok) {
         setBranches(catRes.data.branches.map((b) => ({ id: b.id, name: b.name })));
@@ -65,6 +67,7 @@ export default function EventsPage() {
           setBranchId(catRes.data.branches[0].id);
         }
       }
+      setLoading(false);
     },
     [branchId],
   );
@@ -121,6 +124,47 @@ export default function EventsPage() {
 
   const isStaff = user && user.role !== "student";
   const isHodOrAdmin = user && (user.role === "hod" || user.role === "admin");
+
+  if (loading) {
+    return (
+      <section className="card">
+        <p className="muted">Loading campus events...</p>
+      </section>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="stack">
+        <section className="card sc-enter">
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h1 className="card__title" style={{ margin: 0 }}>
+                Campus Events &amp; Exams <span className="badge badge--pending">Demo Preview</span>
+              </h1>
+              <p className="muted" style={{ margin: 0, fontSize: "0.86rem" }}>
+                Sign in to view live college events and publish announcements.
+              </p>
+            </div>
+            <SignInButton />
+          </div>
+        </section>
+        <section className="card stack sc-enter sc-enter--d1">
+          {DEMO_EVENTS.map((ev) => (
+            <div key={ev.id} className="list-item">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <strong>{ev.title}</strong>
+                <span className="badge badge--ok">{ev.type}</span>
+              </div>
+              <div className="muted" style={{ fontSize: "0.84rem" }}>
+                {new Date(ev.startsAt).toLocaleString()} · {ev.location}
+              </div>
+            </div>
+          ))}
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="stack">

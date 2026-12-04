@@ -6,12 +6,10 @@ import type {
   CurrentAndNextClassPayload,
   TimetableCellDto,
 } from "@smartcampus/contracts";
-import {
-  fetchCurrentAndNextClass,
-  fetchCurrentUser,
-  fetchTimetable,
-  googleSignInUrl,
-} from "../../lib/api";
+import { fetchCurrentAndNextClass, fetchCurrentUser, fetchTimetable } from "../../lib/api";
+import { LoadingScreen } from "../../components/LoadingScreen";
+import { SignInButton } from "../../components/SignInButton";
+import { DEMO_CLASSES } from "../../lib/demo-data";
 
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -54,17 +52,38 @@ export default function TimetablePage() {
   }, []);
 
   if (loading) {
-    return <p className="muted">Loading timetable...</p>;
+    return <LoadingScreen message="Loading timetable…" />;
   }
 
   if (!user) {
     return (
-      <section className="card">
-        <h1 className="card__title">Sign in required</h1>
-        <a className="btn" href={googleSignInUrl()}>
-          Sign in with Google
-        </a>
-      </section>
+      <div className="stack">
+        <section className="card sc-enter">
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h1 className="card__title" style={{ margin: 0 }}>
+                Timetable <span className="badge badge--pending">Demo Preview</span>
+              </h1>
+              <p className="muted" style={{ margin: 0, fontSize: "0.86rem" }}>
+                Sign in to view your live class schedule.
+              </p>
+            </div>
+            <SignInButton />
+          </div>
+        </section>
+        <section className="card stack sc-enter sc-enter--d1">
+          {DEMO_CLASSES.map((c) => (
+            <div key={c.id} className="list-item" style={{ borderLeft: `4px solid ${c.colorHex}` }}>
+              <strong>
+                {c.code} · {c.subject}
+              </strong>
+              <div className="muted" style={{ fontSize: "0.84rem" }}>
+                {c.day} · {c.time} · {c.teacher}
+              </div>
+            </div>
+          ))}
+        </section>
+      </div>
     );
   }
 

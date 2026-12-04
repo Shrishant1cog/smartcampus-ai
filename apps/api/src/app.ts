@@ -23,6 +23,7 @@ import {
 } from "./lib/request-context.js";
 import { requestLogger } from "./lib/request-logger.js";
 import { createHealthRouter, type HealthRouterOptions } from "./routes/health.js";
+import { AiDriverError } from "./services/ai-drivers.js";
 
 export interface AppOptions extends HealthRouterOptions {
   /** Allowed browser origin for the web client. */
@@ -71,7 +72,14 @@ export function createApp(options: AppOptions): Express {
   const requestIdHeader = options.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER;
 
   app.disable("x-powered-by");
-  app.set("trust proxy", true);
+  app.set("trust proxy", 1);
+
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    next();
+  });
 
   app.use(requestIdMiddleware({ header: requestIdHeader }));
   app.use(requestLogger({ logger }));
@@ -87,7 +95,14 @@ export function createApp(options: AppOptions): Express {
     }),
   );
 
-  app.use(express.json({ limit: options.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES }));
+  app.use(
+    express.json({
+      limit: options.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES,
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
   app.use(express.urlencoded({ extended: false }));
 
   if (options.sessionMiddleware !== undefined) {
@@ -135,6 +150,38 @@ export function createApp(options: AppOptions): Express {
     if (err instanceof ApiError) {
       const body: ApiFailure = failure(err.code, err.message, err.details, requestId);
       res.status(err.status).json(body);
+      return;
+    }
+
+    if (err instanceof AiDriverError) {
+      const cat = err.classified.category;
+      const status =
+        cat === "REQUEST_INVALID"
+          ? 400
+          : cat === "CONTEXT_LIMIT"
+            ? 413
+            : cat === "SAFETY_REJECTION"
+              ? 422
+              : cat === "KEY_RATE_LIMITED" || cat === "KEY_QUOTA_EXCEEDED"
+                ? 429
+                : err.statusCode >= 500 || err.statusCode === 0
+                  ? 503
+                  : 502;
+      const code =
+        status === 400
+          ? "BAD_REQUEST"
+          : status === 422
+            ? "UNPROCESSABLE_ENTITY"
+            : status === 429
+              ? "RATE_LIMITED"
+              : "INTERNAL_ERROR";
+      const body: ApiFailure = failure(
+        code,
+        err.classified.safeMessage,
+        { category: cat },
+        requestId,
+      );
+      res.status(status).json(body);
       return;
     }
 

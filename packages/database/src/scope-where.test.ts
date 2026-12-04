@@ -114,4 +114,17 @@ describe("scopeWhere", () => {
       AND: [{ collegeId: { in: ["c1"] } }, { branchId: { in: ["b1"] } }],
     });
   });
+
+  it("fails closed when a non-admin caller has no collegeIds", () => {
+    const where = scopeWhere(
+      { ...teacherFilter, collegeIds: [], strategy: "branch" },
+      {
+        branch: "branchId",
+        college: "collegeId",
+      },
+    );
+    assert.deepEqual(where, {
+      AND: [{ collegeId: { in: [] } }, { branchId: { in: ["b1"] } }],
+    });
+  });
 });

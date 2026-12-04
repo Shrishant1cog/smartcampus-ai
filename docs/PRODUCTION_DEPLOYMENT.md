@@ -58,7 +58,9 @@ This guide walks through deploying all three runtime services (`apps/web`, `apps
    - `WEB_ORIGIN=https://app.yourdomain.com`
    - `DATABASE_URL=<postgres-url>`
    - `AI_SERVICE_URL=<internal-or-https-url-to-services-ai>`
-   - `AI_API_KEY=<same-or-present-for-prod-boot-check>`
+   - `AI_CREDENTIALS_ENCRYPTION_KEY=<random-64-hex-chars>`
+   - `AI_ALLOW_LOCAL_OLLAMA=false`
+   - Optional bootstrap fallback: `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY` (not required when configured in `/admin/settings/ai`)
    - `GOOGLE_CLIENT_ID=<id>`
    - `GOOGLE_CLIENT_SECRET=<secret>`
    - `GOOGLE_REDIRECT_URI=https://api.yourdomain.com/auth/google/callback`

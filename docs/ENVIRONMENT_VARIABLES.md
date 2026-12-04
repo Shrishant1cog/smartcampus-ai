@@ -86,15 +86,17 @@ Every environment variable name listed below is extracted directly from [`packag
 
 ## 6. AI Understanding Service (`services/ai`)
 
-| Variable                     | Required?          | Default (Dev)           | Purpose                                                 |
-| ---------------------------- | ------------------ | ----------------------- | ------------------------------------------------------- |
-| `AI_SERVICE_URL`             | Optional           | `http://127.0.0.1:8000` | URL the Express API uses to call the Python AI service. |
-| `AI_SERVICE_HOST`            | Optional           | `127.0.0.1`             | Bind host for FastAPI (`0.0.0.0` in containers).        |
-| `AI_SERVICE_PORT`            | Optional           | `8000`                  | Port for FastAPI.                                       |
-| `AI_REQUEST_TIMEOUT_SECONDS` | Optional           | `60`                    | HTTP timeout from API to AI service.                    |
-| `AI_PROVIDER`                | Optional (Live AI) | _(empty)_               | Set to `gemini` to activate `GeminiAiProviderAdapter`.  |
-| `AI_MODEL`                   | Optional (Live AI) | `gemini-2.5-flash`      | Gemini model ID used by `services/ai`.                  |
-| `AI_API_KEY`                 | **Yes (Prod)**     | _(empty)_               | Google Gemini API key from Google AI Studio.            |
+| Variable                        | Required?                  | Default (Dev)                  | Purpose                                                                                                                                  |
+| ------------------------------- | -------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `AI_SERVICE_URL`                | Optional                   | `http://127.0.0.1:8000`        | URL the Express API uses to call the Python AI service.                                                                                  |
+| `AI_SERVICE_HOST`               | Optional                   | `127.0.0.1`                    | Bind host for FastAPI (`0.0.0.0` in containers).                                                                                         |
+| `AI_SERVICE_PORT`               | Optional                   | `8000`                         | Port for FastAPI.                                                                                                                        |
+| `AI_REQUEST_TIMEOUT_SECONDS`    | Optional                   | `60`                           | HTTP timeout from API to AI service.                                                                                                     |
+| `AI_PROVIDER`                   | Optional (Fallback)        | _(empty)_                      | Optional bootstrap fallback (`groq`, `gemini`, `anthropic`, etc.). Primary AI config lives in Admin Portal `/admin/settings/ai`.         |
+| `AI_MODEL`                      | Optional (Fallback)        | _(empty)_                      | Optional fallback model ID when using env-based config.                                                                                  |
+| `AI_API_KEY`                    | Optional (Fallback)        | _(empty)_                      | No longer required in production when AI providers are configured via `/admin/settings/ai`.                                              |
+| `AI_CREDENTIALS_ENCRYPTION_KEY` | **Yes (Prod, >=32 chars)** | Dev fallback in `ai-crypto.ts` | 64-hex-char (32-byte) AES-256-GCM master key for encrypting Admin Portal AI provider keys at rest. Generate with `openssl rand -hex 32`. |
+| `AI_ALLOW_LOCAL_OLLAMA`         | Optional                   | `false`                        | Set `true` only when explicitly authorizing local `http://localhost:11434` Ollama endpoints.                                             |
 
 ---
 

@@ -17,6 +17,7 @@ import {
 } from "@smartcampus/ingest";
 import type { FileStorageService } from "@smartcampus/storage";
 import { BadRequestError, NotFoundError } from "../lib/errors.js";
+import type { AiRouterService } from "./ai-router.js";
 
 function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -53,6 +54,7 @@ export interface IngestionPipelineOptions {
   readonly storage: FileStorageService;
   readonly validator: ValidationAdapter;
   readonly analyzer: DocumentAnalyzerPort;
+  readonly aiRouter?: AiRouterService;
   readonly confidenceThreshold?: number;
   readonly now?: () => Date;
 }
@@ -62,6 +64,7 @@ export class IngestionPipelineService {
   private readonly storage: FileStorageService;
   private readonly validator: ValidationAdapter;
   private readonly analyzer: DocumentAnalyzerPort;
+  private readonly aiRouter?: AiRouterService;
   private readonly confidenceThreshold: number;
   private readonly now: () => Date;
 
@@ -70,6 +73,7 @@ export class IngestionPipelineService {
     this.storage = options.storage;
     this.validator = options.validator;
     this.analyzer = options.analyzer;
+    this.aiRouter = options.aiRouter;
     this.confidenceThreshold = options.confidenceThreshold ?? 0.7;
     this.now = options.now ?? (() => new Date());
   }
@@ -237,6 +241,11 @@ export class IngestionPipelineService {
     });
 
     // 4. AI understanding (PDFs analyze first 3 pages initially, expanding if unclear).
+    const taskType = validation.kind === "pdf" ? "pdf_understanding" : "document_classification";
+    const runtimeProvider = this.aiRouter
+      ? await this.aiRouter.resolveRuntimeTargetForTask(taskType).catch(() => null)
+      : null;
+
     let analysis;
     try {
       analysis = await this.analyzer.analyzeDocument({
@@ -245,6 +254,7 @@ export class IngestionPipelineService {
         mimeType: validation.detectedMimeType ?? payload.declaredMimeType,
         bytes: payload.bytes,
         context: context.aiContext,
+        runtimeProvider,
       });
     } catch (err) {
       if (err instanceof AiServiceExtractionError) {

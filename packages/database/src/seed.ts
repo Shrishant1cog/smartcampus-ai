@@ -69,6 +69,8 @@ export async function seedReferenceData(prisma: PrismaClient): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  const { loadDatabaseEnv } = await import("./env.js");
+  loadDatabaseEnv();
   const { createDatabaseClientFromEnv } = await import("./client.js");
   const prisma = createDatabaseClientFromEnv();
   try {

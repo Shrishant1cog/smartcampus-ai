@@ -8,11 +8,11 @@ import type {
 } from "@smartcampus/contracts";
 import {
   fetchCurrentUser,
-  googleSignInUrl,
   requestWhatsAppOtp,
   unlinkWhatsApp,
   verifyWhatsAppOtp,
 } from "../../../lib/api";
+import { SignInButton } from "../../../components/SignInButton";
 
 export default function WhatsAppLinkingPage() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
@@ -83,11 +83,12 @@ export default function WhatsAppLinkingPage() {
 
   if (!user) {
     return (
-      <section className="card">
+      <section className="card stack">
         <h1 className="card__title">Sign in required</h1>
-        <a className="btn" href={googleSignInUrl()}>
-          Sign in with Google
-        </a>
+        <p className="muted">Sign in to link your WhatsApp number for campus reminders.</p>
+        <div>
+          <SignInButton />
+        </div>
       </section>
     );
   }

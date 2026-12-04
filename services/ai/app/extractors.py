@@ -8,6 +8,7 @@ Corrupted or encrypted files raise ``ExtractionError`` with a clear reason.
 from __future__ import annotations
 
 import io
+import zipfile
 from dataclasses import dataclass
 
 from docx import Document as DocxDocument
@@ -74,9 +75,43 @@ def extract_pdf_pages(data: bytes, start_page: int = 0, max_pages: int = 3) -> E
     )
 
 
+MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_ZIP_ENTRIES = 5000
+MAX_PPTX_SLIDES = 50
+
+
+def _assert_safe_zip_archive(data: bytes) -> None:
+    """Reject ZIP-based Office archives that exceed safe entry or uncompressed size limits."""
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_ZIP_ENTRIES:
+                raise ExtractionError(
+                    "unsafe_file",
+                    "The document archive contains too many entries to process safely.",
+                )
+            total_uncompressed = 0
+            for info in infos:
+                total_uncompressed += max(0, info.file_size)
+                if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+                    raise ExtractionError(
+                        "unsafe_file",
+                        "The document expands beyond the maximum allowed size.",
+                    )
+    except ExtractionError:
+        raise
+    except Exception as exc:
+        raise ExtractionError(
+            "corrupted_file",
+            "The Office document archive is invalid or corrupted.",
+        ) from exc
+
+
 def extract_docx(data: bytes) -> ExtractionResult:
     """Extract paragraph and table text from a DOCX file."""
 
+    _assert_safe_zip_archive(data)
     try:
         doc = DocxDocument(io.BytesIO(data))
         parts: list[str] = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
@@ -94,6 +129,7 @@ def extract_docx(data: bytes) -> ExtractionResult:
 def extract_xlsx(data: bytes) -> ExtractionResult:
     """Extract cell text from an XLSX workbook (bounded to first 50 rows per sheet)."""
 
+    _assert_safe_zip_archive(data)
     try:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         parts: list[str] = []
@@ -119,10 +155,13 @@ def extract_xlsx(data: bytes) -> ExtractionResult:
 def extract_pptx(data: bytes) -> ExtractionResult:
     """Extract slide text from a PPTX presentation."""
 
+    _assert_safe_zip_archive(data)
     try:
         prs = Presentation(io.BytesIO(data))
         parts: list[str] = []
         for idx, slide in enumerate(prs.slides):
+            if idx >= MAX_PPTX_SLIDES:
+                break
             slide_texts: list[str] = []
             for shape in slide.shapes:
                 if shape.has_text_frame:

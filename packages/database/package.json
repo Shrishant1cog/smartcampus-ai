@@ -30,6 +30,7 @@
     "db:migration:new": "tsx scripts/create-migration.ts",
     "db:seed": "tsx src/seed.ts",
     "db:seed:demo": "tsx src/seed-demo.ts",
+    "db:bootstrap-admin": "tsx src/bootstrap-admin.ts",
     "db:dev": "prisma dev --detach",
     "db:dev:stop": "prisma dev stop default",
     "db:dev:rm": "prisma dev rm default --force"
@@ -38,11 +39,11 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@smartcampus/auth": "*",
+    "dotenv": "^18.0.10",
     "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "dotenv": "^18.0.10",
     "embedded-postgres": "^19.0.0-beta.20",
     "prisma": "^7.10.1",
     "tsx": "^4.23.15"

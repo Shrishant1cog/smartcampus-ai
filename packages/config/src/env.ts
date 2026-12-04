@@ -35,7 +35,10 @@ export const envSchema = z.object({
   /** Bucket (and optional prefix) of the S3-compatible store. */
   STORAGE_S3_BUCKET: z.string().min(1).default("smartcampus"),
   STORAGE_S3_REGION: z.string().min(1).default("us-east-1"),
-  STORAGE_S3_ENDPOINT: z.string().min(1).optional(),
+  STORAGE_S3_ENDPOINT: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().min(1).optional(),
+  ),
   STORAGE_S3_FORCE_PATH_STYLE: z.stringbool().default(true),
 
   /** Default number of items per page. */
@@ -45,6 +48,7 @@ export const envSchema = z.object({
 
   AI_SERVICE_URL: z.url().default("http://127.0.0.1:8000"),
   AI_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(60),
+  AI_ALLOW_LOCAL_OLLAMA: z.stringbool().default(false),
 
   GOOGLE_REDIRECT_URI: z.url().default("http://localhost:4000/auth/google/callback"),
   SESSION_COOKIE_NAME: z.string().min(1).default("smartcampus_session"),
@@ -67,7 +71,6 @@ export const REQUIRED_IN_PRODUCTION = [
   "DATABASE_URL",
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
-  "AI_API_KEY",
 ] as const;
 
 export class ConfigError extends Error {

@@ -194,6 +194,14 @@ export function createTimetableRouter(options: TimetableRouterOptions): Router {
         collegeId: section.branch.collegeId,
       });
 
+      if (body.teacherId !== undefined) {
+        const teacher = await options.prisma.user.findUnique({
+          where: { id: body.teacherId },
+          select: { id: true },
+        });
+        if (teacher === null) throw new NotFoundError("Assigned teacher not found");
+      }
+
       await assertNoTimetableConflict(options.prisma, {
         sectionId: section.id,
         teacherId: body.teacherId ?? null,
@@ -275,6 +283,25 @@ export function createTimetableRouter(options: TimetableRouterOptions): Router {
         branchId: existing.branchId,
         collegeId: existing.branch.collegeId,
       });
+
+      if (body.subjectId !== undefined) {
+        const subject = await options.prisma.subject.findUnique({
+          where: { id: body.subjectId },
+          select: { id: true, branchId: true },
+        });
+        if (subject === null) throw new NotFoundError("Subject not found");
+        if (subject.branchId !== existing.branchId) {
+          throw new BadRequestError("Subject must belong to the same branch as the section");
+        }
+      }
+
+      if (body.teacherId !== undefined && body.teacherId !== null) {
+        const teacher = await options.prisma.user.findUnique({
+          where: { id: body.teacherId },
+          select: { id: true },
+        });
+        if (teacher === null) throw new NotFoundError("Assigned teacher not found");
+      }
 
       const nextStartsAt =
         body.startsAt === undefined ? existing.startsAt : new Date(body.startsAt);

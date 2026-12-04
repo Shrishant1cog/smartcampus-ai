@@ -389,6 +389,129 @@ describeWithDatabase(
         data: { results: Array<{ action: string }> };
       };
       assert.equal(notifyJson.data.results[0]?.action, "student_notified");
+
+      // Duplicate WhatsApp webhook message ID is idempotently ignored
+      const dupPayload = {
+        entry: [
+          {
+            changes: [
+              {
+                value: {
+                  messages: [
+                    {
+                      id: "wamid-dedup-1",
+                      from: "919999900003",
+                      text: { body: "/events" },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      };
+      const firstDelivery = await fetch(`${baseUrl}/webhooks/whatsapp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dupPayload),
+      });
+      assert.equal(firstDelivery.status, 200);
+      const firstJson = (await firstDelivery.json()) as { data: { processed: number } };
+      assert.equal(firstJson.data.processed, 1);
+
+      const secondDelivery = await fetch(`${baseUrl}/webhooks/whatsapp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dupPayload),
+      });
+      assert.equal(secondDelivery.status, 200);
+      const secondJson = (await secondDelivery.json()) as { data: { processed: number } };
+      assert.equal(secondJson.data.processed, 0);
+
+      // Simultaneous duplicate webhook deliveries are atomically deduplicated in PostgreSQL
+      const concurrentPayload = {
+        entry: [
+          {
+            changes: [
+              {
+                value: {
+                  messages: [
+                    {
+                      id: "wamid-concurrent-1",
+                      from: "919999900003",
+                      text: { body: "/events" },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      };
+      const [c1, c2] = await Promise.all([
+        fetch(`${baseUrl}/webhooks/whatsapp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(concurrentPayload),
+        }),
+        fetch(`${baseUrl}/webhooks/whatsapp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(concurrentPayload),
+        }),
+      ]);
+      assert.equal(c1.status, 200);
+      assert.equal(c2.status, 200);
+      const j1 = (await c1.json()) as { data: { processed: number } };
+      const j2 = (await c2.json()) as { data: { processed: number } };
+      assert.equal(j1.data.processed + j2.data.processed, 1);
+
+      // Teacher cannot self-publish a branch-wide event
+      const teacherToken = await bearerFor(fixture.teacherId);
+      const teacherSelfPublishRes = await fetch(`${baseUrl}/events`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${teacherToken}`,
+        },
+        body: JSON.stringify({
+          title: "Unauthorized Branch Event",
+          type: "academic",
+          status: "published",
+          branchId: fixture.branchAlphaId,
+          startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+        }),
+      });
+      assert.equal(teacherSelfPublishRes.status, 403);
+
+      // Calendar groups events by Asia/Kolkata date boundary (2026-12-04T20:00:00Z = 2026-12-05T01:30+05:30)
+      const hodToken = await bearerFor(fixture.hodId);
+      const istBoundaryRes = await fetch(`${baseUrl}/events`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${hodToken}`,
+        },
+        body: JSON.stringify({
+          title: "Late Night IST Boundary Event",
+          type: "academic",
+          branchId: fixture.branchAlphaId,
+          startsAt: "2026-12-04T20:00:00.000Z",
+          expiresAt: "2027-12-05T00:00:00.000Z",
+        }),
+      });
+      assert.equal(istBoundaryRes.status, 201);
+      const calRes = await fetch(
+        `${baseUrl}/events/calendar?from=2026-12-04T00:00:00.000Z&to=2026-12-05T23:59:59.000Z`,
+        { headers: { Authorization: `Bearer ${hodToken}` } },
+      );
+      assert.equal(calRes.status, 200);
+      const calJson = (await calRes.json()) as {
+        data: { byDate: Record<string, Array<{ title: string }>> };
+      };
+      assert.ok(
+        calJson.data.byDate["2026-12-05"]?.some((e) => e.title === "Late Night IST Boundary Event"),
+      );
     });
   },
 );

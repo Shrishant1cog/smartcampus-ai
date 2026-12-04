@@ -59,7 +59,7 @@ export function scopeWhere<TWhere = Record<string, unknown>>(
   // College isolation applies to every non-admin caller whenever the table
   // carries a college column. Branch-scoped tables inherit it through their
   // branch foreign key.
-  if (fields.college !== undefined && filter.collegeIds.length > 0) {
+  if (fields.college !== undefined) {
     clauses.push({ [fields.college]: in_(filter.collegeIds) });
   }
 

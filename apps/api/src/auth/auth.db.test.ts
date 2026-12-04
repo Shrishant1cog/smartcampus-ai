@@ -177,15 +177,45 @@ describeWithDatabase("Phase 2.3 auth & RBAC integration (database)", () => {
     const nonce2 = new URL(start2.headers.get("location")!).searchParams.get("nonce")!;
 
     const cbRes = await fetch(`${baseUrl}/auth/google/callback?code=auth-code-1&state=${state2}`, {
+      redirect: "manual",
       headers: { cookie: `smartcampus_oauth_state=${state2}` },
     });
-    assert.equal(cbRes.status, 200);
+    assert.equal(cbRes.status, 302);
+    assert.equal(cbRes.headers.get("location"), "http://localhost:3000");
     assert.equal(oauthAdapter.lastExchangeParams?.expectedNonce, nonce2);
 
     const setCookies = cbRes.headers.getSetCookie();
     const sessionCookieHeader = setCookies.find((c) => c.startsWith("smartcampus_session="));
     assert.ok(sessionCookieHeader !== undefined);
     assert.ok(sessionCookieHeader.includes("HttpOnly"));
+
+    // Concurrent second OAuth start must not clobber the first tab's state cookie
+    const tab1Start = await fetch(`${baseUrl}/auth/google/start?surface=web`, {
+      redirect: "manual",
+    });
+    const tab1State = new URL(tab1Start.headers.get("location")!).searchParams.get("state")!;
+    const tab1PerTxCookie = extractCookieValue(
+      tab1Start.headers.getSetCookie(),
+      `smartcampus_oauth_state_${tab1State.slice(0, 12)}`,
+    );
+    assert.equal(tab1PerTxCookie, tab1State);
+
+    const tab2Start = await fetch(`${baseUrl}/auth/google/start?surface=web`, {
+      redirect: "manual",
+    });
+    const tab2State = new URL(tab2Start.headers.get("location")!).searchParams.get("state")!;
+    assert.notEqual(tab2State, tab1State);
+
+    const tab1Cb = await fetch(
+      `${baseUrl}/auth/google/callback?code=auth-code-1&state=${tab1State}`,
+      {
+        redirect: "manual",
+        headers: {
+          cookie: `smartcampus_oauth_state=${tab2State}; smartcampus_oauth_state_${tab1State.slice(0, 12)}=${tab1PerTxCookie}`,
+        },
+      },
+    );
+    assert.equal(tab1Cb.status, 302);
     assert.ok(sessionCookieHeader.includes("Secure"));
     assert.ok(sessionCookieHeader.includes("SameSite=Lax"));
 
@@ -213,9 +243,12 @@ describeWithDatabase("Phase 2.3 auth & RBAC integration (database)", () => {
     };
     const start3 = await fetch(`${baseUrl}/auth/google/start?surface=web`, { redirect: "manual" });
     const state3 = new URL(start3.headers.get("location")!).searchParams.get("state")!;
-    const cb3 = await fetch(`${baseUrl}/auth/google/callback?code=auth-code-2&state=${state3}`, {
-      headers: { cookie: `smartcampus_oauth_state=${state3}` },
-    });
+    const cb3 = await fetch(
+      `${baseUrl}/auth/google/callback?code=auth-code-2&state=${state3}&format=json`,
+      {
+        headers: { cookie: `smartcampus_oauth_state=${state3}` },
+      },
+    );
     assert.equal(cb3.status, 200);
     const cb3Body = (await cb3.json()) as { ok: true; data: { user: { photoUrl: string } } };
     assert.equal(cb3Body.data.user.photoUrl, "https://lh3.googleusercontent.com/teacher-v2");

@@ -50,3 +50,32 @@ export function loadAuthSecrets(source: NodeJS.ProcessEnv = process.env): AuthSe
     ...(googleClientSecret === undefined ? {} : { googleClientSecret }),
   };
 }
+
+export interface SmtpConfig {
+  readonly host: string;
+  readonly port: number;
+  readonly secure: boolean;
+  readonly user: string;
+  readonly pass: string;
+  readonly from: string;
+}
+
+export function loadSmtpConfig(source: NodeJS.ProcessEnv = process.env): SmtpConfig | null {
+  const host = readNonEmpty(source, "SMTP_HOST");
+  const user = readNonEmpty(source, "SMTP_USER");
+  const pass = readNonEmpty(source, "SMTP_PASS");
+  if (!host || !user || !pass) return null;
+  const portRaw = readNonEmpty(source, "SMTP_PORT");
+  const port = portRaw ? Number.parseInt(portRaw, 10) : 587;
+  const secureRaw = readNonEmpty(source, "SMTP_SECURE");
+  const secure = secureRaw === "true" || port === 465;
+  const from = readNonEmpty(source, "SMTP_FROM") ?? user;
+  return {
+    host,
+    port: Number.isFinite(port) ? port : 587,
+    secure,
+    user,
+    pass,
+    from,
+  };
+}

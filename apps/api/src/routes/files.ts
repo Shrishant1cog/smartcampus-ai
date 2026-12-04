@@ -46,6 +46,7 @@ const reviewDecisionSchema = z.object({
 export function createFilesRouter(options: FilesRouterOptions): Router {
   const router = Router();
   const csrf = requireCsrfForCookieAuth(options.webOrigin);
+  const webOriginOrigin = new URL(options.webOrigin).origin;
   const resolve = (userId: string) => resolvePrincipal(options.prisma, userId);
 
   const upload = multer({
@@ -202,9 +203,22 @@ export function createFilesRouter(options: FilesRouterOptions): Router {
 
       const stream = await options.storage.adapter.read("permanent", file.permanentKey);
       const displayName = (file.generatedName ?? file.originalName).replace(/["\r\n]/g, "_");
+      const isInlineSafe =
+        file.mimeType === "application/pdf" ||
+        file.mimeType === "image/png" ||
+        file.mimeType === "image/jpeg" ||
+        file.mimeType === "image/webp";
+      res.removeHeader("X-Frame-Options");
       res.setHeader("Content-Type", file.mimeType);
-      res.setHeader("Content-Disposition", `inline; filename="${displayName}"`);
+      res.setHeader(
+        "Content-Disposition",
+        `${isInlineSafe ? "inline" : "attachment"}; filename="${displayName}"`,
+      );
       res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader(
+        "Content-Security-Policy",
+        `default-src 'none'; object-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self' ${webOriginOrigin}`,
+      );
       stream.pipe(res);
     },
   );

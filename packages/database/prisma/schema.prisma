@@ -218,6 +218,8 @@ model User {
   photoUrl String? @map("photo_url")
   /// Google subject id. Populated when the account is linked to Google OAuth.
   googleId        String?       @unique @map("google_id")
+  /// Scrypt password hash (`scrypt$<saltHex>$<hashHex>`). Null for Google-only accounts.
+  passwordHash    String?       @map("password_hash")
   emailVerified   Boolean       @default(false) @map("email_verified")
   emailVerifiedAt DateTime?     @map("email_verified_at")
   roleId          String        @map("role_id")
@@ -241,8 +243,12 @@ model User {
   decidedTeacherApprovals TeacherApproval[]      @relation("TeacherApprovalDecider")
   /// Server-side opaque sessions (token hashes only).
   sessions                Session[]
+  /// Single-use hashed password reset tokens.
+  passwordResetTokens     PasswordResetToken[]
   /// Verified WhatsApp phone ownership records.
   whatsappAccounts        WhatsAppAccount[]
+  /// AI providers configured by this admin.
+  aiProviders             AiProviderConfig[]
   /// OTP verification challenges for WhatsApp linking.
   whatsappVerifications   WhatsAppVerification[]
   /// Bookmarked academic files.
@@ -482,6 +488,21 @@ model OAuthTransaction {
 
   @@index([expiresAt])
   @@map("oauth_transactions")
+}
+
+/// Single-use, short-lived password reset token (SHA-256 hash stored at rest).
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
 }
 
 /// Verified WhatsApp phone ownership. Separate from `whatsapp_sessions`.
@@ -814,4 +835,183 @@ model WhatsAppSession {
 
   @@index([userId])
   @@map("whatsapp_sessions")
+}
+
+// -----------------------------------------------------------------------------
+// Multi-Provider AI Engine & Admin Configuration
+// -----------------------------------------------------------------------------
+
+model AiProviderConfig {
+  id             String          @id @default(uuid())
+  providerType   String          @map("provider_type")
+  displayName    String          @map("display_name")
+  baseUrl        String?         @map("base_url")
+  organizationId String?         @map("organization_id")
+  defaultModelId String?         @map("default_model_id")
+  isActive       Boolean         @default(false) @map("is_active")
+  isVerified     Boolean         @default(false) @map("is_verified")
+  lastTestedAt   DateTime?       @map("last_tested_at")
+  lastTestStatus String?         @map("last_test_status")
+  lastTestError         String?         @map("last_test_error")
+  lastLatencyMs         Int?            @map("last_latency_ms")
+  billingBlockedUntil   DateTime?       @map("billing_blocked_until")
+  providerCooldownUntil DateTime?       @map("provider_cooldown_until")
+  createdById           String          @map("created_by_id")
+  createdBy      User            @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  keys           AiProviderKey[]
+  models         AiModelConfig[]
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  @@index([providerType, isActive])
+  @@map("ai_provider_configs")
+}
+
+model AiProviderKey {
+  id               String           @id @default(uuid())
+  providerId       String           @map("provider_id")
+  provider         AiProviderConfig @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  label            String
+  encryptedSecret  String           @map("encrypted_secret")
+  maskedKey        String           @map("masked_key")
+  isActive          Boolean          @default(true) @map("is_active")
+  priority          Int              @default(100)
+  healthStatus      String           @default("unknown") @map("health_status")
+  failureCount      Int              @default(0) @map("failure_count")
+  lastUsedAt        DateTime?        @map("last_used_at")
+  lastSuccessAt     DateTime?        @map("last_success_at")
+  lastFailureAt     DateTime?        @map("last_failure_at")
+  lastError         String?          @map("last_error")
+  lastErrorCategory String?          @map("last_error_category")
+  rateLimitedUntil  DateTime?        @map("rate_limited_until")
+  cooldownUntil     DateTime?        @map("cooldown_until")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  @@index([providerId, isActive, priority])
+  @@map("ai_provider_keys")
+}
+
+model AiModelConfig {
+  id            String           @id @default(uuid())
+  providerId    String           @map("provider_id")
+  provider      AiProviderConfig @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  modelId       String           @map("model_id")
+  displayName   String           @map("display_name")
+  capabilities  Json
+  contextWindow Int?             @map("context_window")
+  isAvailable   Boolean          @default(true) @map("is_available")
+  isEnabled     Boolean          @default(true) @map("is_enabled")
+  isManual      Boolean          @default(false) @map("is_manual")
+  lastTestedAt  DateTime?        @map("last_tested_at")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
+
+  @@unique([providerId, modelId])
+  @@index([providerId, isEnabled])
+  @@map("ai_model_configs")
+}
+
+model AiTaskRoute {
+  id                String   @id @default(uuid())
+  taskType          String   @unique @map("task_type")
+  isEnabled         Boolean  @default(true) @map("is_enabled")
+  primaryProviderId String?  @map("primary_provider_id")
+  primaryModelId    String?  @map("primary_model_id")
+  fallbackOrder     Json     @default("[]") @map("fallback_order")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_task_routes")
+}
+
+model AiUsageLog {
+  id           String   @id @default(uuid())
+  providerId   String?  @map("provider_id")
+  providerType String   @map("provider_type")
+  modelId      String   @map("model_id")
+  taskType     String   @map("task_type")
+  keyId        String?  @map("key_id")
+  success      Boolean
+  isFallback   Boolean  @default(false) @map("is_fallback")
+  isRateLimit  Boolean  @default(false) @map("is_rate_limit")
+  latencyMs    Int      @map("latency_ms")
+  inputTokens   Int?     @map("input_tokens")
+  outputTokens  Int?     @map("output_tokens")
+  errorCode     String?  @map("error_code")
+  errorCategory String?  @map("error_category")
+  requestId     String?  @map("request_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([providerType, createdAt])
+  @@index([taskType, createdAt])
+  @@map("ai_usage_logs")
+}
+
+model WhatsAppWebhookEvent {
+  id          String   @id @default(uuid())
+  messageId   String   @unique @map("message_id")
+  fromPhone   String   @map("from_phone")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@index([processedAt])
+  @@map("whatsapp_webhook_events")
+}
+
+/// Encrypted Baileys Signal / authentication state entries persisted in PostgreSQL.
+model WhatsAppAuthState {
+  id            String   @id @default(uuid())
+  accountKey    String   @map("account_key")
+  keyType       String   @map("key_type")
+  keyId         String   @map("key_id")
+  encryptedData String   @map("encrypted_data")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([accountKey, keyType, keyId])
+  @@index([accountKey])
+  @@map("whatsapp_auth_states")
+}
+
+/// Persistent connection & group-policy status for the dedicated WhatsApp Web channel.
+model WhatsAppChannelConfig {
+  id                 String    @id @default(uuid())
+  accountKey         String    @unique @map("account_key")
+  status             String    @default("disconnected")
+  connectedPhone     String?   @map("connected_phone")
+  connectedJid       String?   @map("connected_jid")
+  groupsEnabled      Boolean   @default(false) @map("groups_enabled")
+  reconnectAttempts  Int       @default(0) @map("reconnect_attempts")
+  lastConnectedAt    DateTime? @map("last_connected_at")
+  lastDisconnectedAt DateTime? @map("last_disconnected_at")
+  lastError          String?   @map("last_error")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@map("whatsapp_channel_configs")
+}
+
+/// Admin-managed group allowlist for Baileys group message handling (disabled by default).
+model WhatsAppAllowedGroup {
+  id        String   @id @default(uuid())
+  groupJid  String   @unique @map("group_jid")
+  name      String
+  isEnabled Boolean  @default(true) @map("is_enabled")
+  addedById String?  @map("added_by_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("whatsapp_allowed_groups")
+}
+
+/// Safe operational activity & error log for Admin WhatsApp monitoring (no secrets or raw bodies).
+model WhatsAppMessageLog {
+  id           String   @id @default(uuid())
+  messageId    String?  @map("message_id")
+  direction    String
+  chatType     String   @map("chat_type")
+  senderMasked String   @map("sender_masked")
+  action       String
+  status       String
+  errorSummary String?  @map("error_summary")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("whatsapp_message_logs")
 }

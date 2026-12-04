@@ -49,6 +49,16 @@ class AcademicContext(BaseModel):
     subjects: list[SubjectCatalogItem] = Field(default_factory=list)
 
 
+class RuntimeProviderConfig(BaseModel):
+    """Runtime AI provider configuration resolved by the backend Admin AI Router."""
+
+    provider_type: str
+    api_key: str = ""
+    base_url: str | None = None
+    organization_id: str | None = None
+    model_id: str
+
+
 class AnalyzeDocumentRequest(BaseModel):
     """Payload sent by ``apps/api`` to analyze a quarantined upload."""
 
@@ -59,6 +69,7 @@ class AnalyzeDocumentRequest(BaseModel):
     context: AcademicContext = Field(default_factory=AcademicContext)
     initial_pdf_pages: int = Field(default=3, ge=1, le=10)
     expanded_pdf_pages: int = Field(default=10, ge=1, le=25)
+    runtime_provider: RuntimeProviderConfig | None = None
 
 
 class DetectedEvent(BaseModel):

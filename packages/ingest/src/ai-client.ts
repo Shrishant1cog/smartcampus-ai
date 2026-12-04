@@ -12,12 +12,21 @@ export interface AiAnalyzeContext {
   }[];
 }
 
+export interface RuntimeProviderOverride {
+  readonly providerType: string;
+  readonly apiKey: string;
+  readonly baseUrl?: string | null;
+  readonly organizationId?: string | null;
+  readonly modelId: string;
+}
+
 export interface DocumentAnalyzerInput {
   readonly filename: string;
   readonly kind: UploadKind;
   readonly mimeType: string;
   readonly bytes: Uint8Array;
   readonly context: AiAnalyzeContext;
+  readonly runtimeProvider?: RuntimeProviderOverride | null;
 }
 
 export interface DocumentAnalyzerPort {
@@ -97,6 +106,17 @@ export class HttpAiServiceAdapter implements DocumentAnalyzerPort {
             semester_name: input.context.semesterName ?? null,
             subjects: input.context.subjects,
           },
+          ...(input.runtimeProvider
+            ? {
+                runtime_provider: {
+                  provider_type: input.runtimeProvider.providerType,
+                  api_key: input.runtimeProvider.apiKey,
+                  base_url: input.runtimeProvider.baseUrl ?? null,
+                  organization_id: input.runtimeProvider.organizationId ?? null,
+                  model_id: input.runtimeProvider.modelId,
+                },
+              }
+            : {}),
         }),
       });
     } catch {

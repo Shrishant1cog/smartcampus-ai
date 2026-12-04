@@ -1,16 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { NotificationDto } from "@smartcampus/contracts";
+import type { AuthenticatedUser, NotificationDto } from "@smartcampus/contracts";
 import {
+  fetchCurrentUser,
   fetchNotificationPreferences,
   fetchNotifications,
   markAllNotificationsRead,
   markNotificationRead,
   updateNotificationPreferences,
 } from "../../lib/api";
+import { SignInButton } from "../../components/SignInButton";
 
 export default function NotificationsPage() {
+  const [user, setUser] = useState<AuthenticatedUser | null>(null);
+  const [loading, setLoading] = useState(true);
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [reminderHours, setReminderHours] = useState(24);
@@ -19,6 +23,13 @@ export default function NotificationsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
+    const meRes = await fetchCurrentUser();
+    if (!meRes.ok) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+    setUser(meRes.data.user);
     const [nRes, pRes] = await Promise.all([
       fetchNotifications(false, 50),
       fetchNotificationPreferences(),
@@ -33,6 +44,7 @@ export default function NotificationsPage() {
       setReminderHours(pRes.data.preferences.eventReminderHours);
       setPushEnabled(pRes.data.preferences.pushEnabled);
     }
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -61,6 +73,28 @@ export default function NotificationsPage() {
     } else {
       setError(res.error.message);
     }
+  }
+
+  if (loading) {
+    return (
+      <section className="card">
+        <p className="muted">Loading notifications...</p>
+      </section>
+    );
+  }
+
+  if (!user) {
+    return (
+      <section className="card stack">
+        <h1 className="card__title">Sign in required</h1>
+        <p className="muted">
+          Sign in with your Google account to view notifications and reminder preferences.
+        </p>
+        <div>
+          <SignInButton />
+        </div>
+      </section>
+    );
   }
 
   return (

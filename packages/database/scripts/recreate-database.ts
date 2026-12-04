@@ -1,4 +1,7 @@
+import { loadDatabaseEnv } from "../src/env.js";
 import { dropDatabase, createDatabase } from "./postgres-admin.js";
+
+loadDatabaseEnv();
 
 /**
  * Recreate the development database from scratch.

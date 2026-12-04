@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type {
   AcademicCatalogPayload,
@@ -13,27 +14,34 @@ import {
   fetchOnboardingCatalog,
   fetchStudentRegistrationStatus,
   fetchTeacherAccessStatus,
-  googleSignInUrl,
   submitStudentRegistration,
   submitTeacherAccessRequest,
 } from "../../lib/api";
+import { SignInButton } from "../../components/SignInButton";
+import { LoadingScreen } from "../../components/LoadingScreen";
+
+type OnboardingRoleChoice = "student" | "teacher";
 
 export default function OnboardingPage() {
+  const router = useRouter();
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [catalog, setCatalog] = useState<AcademicCatalogPayload | null>(null);
   const [studentReg, setStudentReg] = useState<StudentRegistrationPayload | null>(null);
   const [teacherStatus, setTeacherStatus] = useState<TeacherAccessStatusPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
+  // Step-by-step wizard state
+  const [step, setStep] = useState(0);
+  const [roleChoice, setRoleChoice] = useState<OnboardingRoleChoice>("student");
   const [collegeId, setCollegeId] = useState("");
   const [universityId, setUniversityId] = useState("");
   const [branchId, setBranchId] = useState("");
   const [semesterId, setSemesterId] = useState("");
   const [sectionId, setSectionId] = useState("");
   const [rollNumber, setRollNumber] = useState("");
-  const [teacherBranchId, setTeacherBranchId] = useState("");
 
   async function loadAll() {
     setLoading(true);
@@ -44,6 +52,9 @@ export default function OnboardingPage() {
       return;
     }
     setUser(me.data.user);
+    if (me.data.user.role === "teacher") {
+      setRoleChoice("teacher");
+    }
 
     const [catRes, stuRes, teaRes] = await Promise.all([
       fetchOnboardingCatalog(),
@@ -53,13 +64,13 @@ export default function OnboardingPage() {
     if (catRes.ok) {
       setCatalog(catRes.data);
       const firstCollege = catRes.data.colleges[0];
-      if (firstCollege && !collegeId) {
-        setCollegeId(firstCollege.id);
-        setUniversityId(firstCollege.universityId);
+      if (firstCollege) {
+        setCollegeId((prev) => prev || firstCollege.id);
+        setUniversityId((prev) => prev || firstCollege.universityId);
       }
       const firstBranch = catRes.data.branches[0];
-      if (firstBranch && !teacherBranchId) {
-        setTeacherBranchId(firstBranch.id);
+      if (firstBranch) {
+        setBranchId((prev) => prev || firstBranch.id);
       }
     }
     if (stuRes.ok) setStudentReg(stuRes.data);
@@ -100,18 +111,87 @@ export default function OnboardingPage() {
     setSectionId("");
   }
 
-  async function handleStudentSubmit(event: FormEvent) {
+  function handleSetupLater() {
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("sc_onboarding_deferred", "1");
+    }
+    router.push("/");
+  }
+
+  const totalSteps = roleChoice === "student" ? 5 : 4;
+  const progressPct = Math.round(((step + 1) / totalSteps) * 100);
+
+  function handleSkipStep() {
+    setError(null);
+    if (step + 1 < totalSteps) {
+      setStep((prev) => prev + 1);
+    } else {
+      handleSetupLater();
+    }
+  }
+
+  function handleNextStep() {
+    setError(null);
+    if (step === 1 && !collegeId) {
+      setError("Please select your college or click Skip.");
+      return;
+    }
+    if (step === 2 && !branchId) {
+      setError("Please select your branch or click Skip.");
+      return;
+    }
+    if (roleChoice === "student" && step === 3 && (!semesterId || !sectionId)) {
+      setError("Please select your semester and section or click Skip.");
+      return;
+    }
+    setStep((prev) => Math.min(prev + 1, totalSteps - 1));
+  }
+
+  async function handleFinish(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setMessage(null);
+
+    if (roleChoice === "teacher") {
+      if (!branchId) {
+        setError("Please select a branch before submitting.");
+        return;
+      }
+      setSubmitting(true);
+      const res = await submitTeacherAccessRequest(branchId);
+      setSubmitting(false);
+      if (!res.ok) {
+        setError(res.error.message);
+        return;
+      }
+      setMessage("Teacher access request submitted to your branch HOD.");
+      const teaRes = await fetchTeacherAccessStatus();
+      if (teaRes.ok) setTeacherStatus(teaRes.data);
+      return;
+    }
+
+    if (
+      !universityId ||
+      !collegeId ||
+      !branchId ||
+      !semesterId ||
+      !sectionId ||
+      !rollNumber.trim()
+    ) {
+      setError("Please complete all required student details (or click Setup later to go home).");
+      return;
+    }
+
+    setSubmitting(true);
     const res = await submitStudentRegistration({
       universityId,
       collegeId,
       branchId,
       semesterId,
       sectionId,
-      rollNumber,
+      rollNumber: rollNumber.trim(),
     });
+    setSubmitting(false);
     if (!res.ok) {
       setError(res.error.message);
       return;
@@ -120,260 +200,305 @@ export default function OnboardingPage() {
     setMessage("Registration submitted. Status: Pending Teacher Verification.");
   }
 
-  async function handleTeacherRequest(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    setMessage(null);
-    const res = await submitTeacherAccessRequest(teacherBranchId);
-    if (!res.ok) {
-      setError(res.error.message);
-      return;
-    }
-    setMessage("Teacher access request submitted to the branch HOD.");
-    const teaRes = await fetchTeacherAccessStatus();
-    if (teaRes.ok) setTeacherStatus(teaRes.data);
-  }
-
   if (loading) {
-    return <p className="muted">Loading registration details...</p>;
+    return <LoadingScreen message="Preparing your setup steps…" />;
   }
 
   if (!user) {
     return (
-      <section className="card">
+      <section className="card stack sc-enter">
         <h1 className="card__title">Sign in required</h1>
-        <p className="muted">Sign in with your verified Google account to complete registration.</p>
-        <a className="btn" href={googleSignInUrl()}>
-          Sign in with Google
-        </a>
+        <p className="muted">Sign in to complete your academic profile setup.</p>
+        <div>
+          <SignInButton />
+        </div>
       </section>
     );
   }
 
   const enrollment = studentReg?.enrollment ?? null;
+  const hasCompletedSetup =
+    enrollment !== null || (teacherStatus?.approvals?.length ?? 0) > 0 || user.role === "admin";
 
   return (
-    <div className="stack">
-      <section className="card">
-        <div className="row">
-          {user.photoUrl ? <img className="avatar" src={user.photoUrl} alt={user.name} /> : null}
-          <div>
-            <strong>{user.name}</strong>
-            <div className="muted">{user.email}</div>
+    <div className="stack" style={{ maxWidth: "680px", margin: "0 auto" }}>
+      <section className="card sc-enter">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <div className="row" style={{ alignItems: "center" }}>
+            {user.photoUrl ? <img className="avatar" src={user.photoUrl} alt={user.name} /> : null}
+            <div>
+              <strong style={{ fontSize: "1.05rem" }}>Welcome, {user.name}</strong>
+              <div className="muted" style={{ fontSize: "0.86rem" }}>
+                {user.email}
+              </div>
+            </div>
           </div>
+          <button type="button" className="btn btn--secondary" onClick={handleSetupLater}>
+            Setup later
+          </button>
         </div>
       </section>
 
-      {error ? <p className="error-text">{error}</p> : null}
-      {message ? <p className="badge badge--ok">{message}</p> : null}
-
-      <section className="card stack">
-        <h1 className="card__title">Student Academic Registration</h1>
-        {enrollment ? (
+      {hasCompletedSetup && (
+        <section className="card stack sc-enter">
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h2 className="card__title" style={{ margin: 0 }}>
+              Account Setup Status
+            </h2>
+            <span className="badge badge--ok">
+              {enrollment ? enrollment.verificationStatus : user.role}
+            </span>
+          </div>
+          {enrollment && (
+            <p className="muted" style={{ margin: 0 }}>
+              Roll Number: <strong>{studentReg?.profile?.rollNumber}</strong> · Verification:{" "}
+              <strong>{enrollment.verificationStatus}</strong>
+            </p>
+          )}
+          {teacherStatus && teacherStatus.approvals.length > 0 && (
+            <div className="stack" style={{ gap: "0.4rem" }}>
+              {teacherStatus.approvals.map((a) => (
+                <div
+                  key={a.id}
+                  className="list-item row"
+                  style={{ justifyContent: "space-between" }}
+                >
+                  <span>Branch {a.branchId.slice(0, 8)}…</span>
+                  <span className="badge badge--pending">{a.status}</span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="row">
-            <span>Verification status:</span>
-            {enrollment.verificationStatus === "verified" ? (
-              <span className="badge badge--ok">Verified</span>
-            ) : enrollment.verificationStatus === "rejected" ? (
-              <span className="badge badge--rejected">
-                Rejected{enrollment.rejectionReason ? `: ${enrollment.rejectionReason}` : ""}
-              </span>
-            ) : (
-              <span className="badge badge--pending">Pending Teacher Verification</span>
-            )}
-          </div>
-        ) : null}
-
-        <form className="form" onSubmit={handleStudentSubmit}>
-          <div className="field">
-            <label htmlFor="college">College</label>
-            <select
-              id="college"
-              value={collegeId}
-              onChange={(e) => handleCollegeChange(e.target.value)}
-              required
-            >
-              <option value="">Select college</option>
-              {(catalog?.colleges ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="university">University (suggested from college, editable)</label>
-            <select
-              id="university"
-              value={universityId}
-              onChange={(e) => setUniversityId(e.target.value)}
-              required
-            >
-              <option value="">Select university</option>
-              {(catalog?.universities ?? []).map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="branch">Branch</label>
-            <select
-              id="branch"
-              value={branchId}
-              onChange={(e) => {
-                setBranchId(e.target.value);
-                setSemesterId("");
-                setSectionId("");
-              }}
-              required
-            >
-              <option value="">Select branch</option>
-              {filteredBranches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="semester">Semester</label>
-            <select
-              id="semester"
-              value={semesterId}
-              onChange={(e) => {
-                setSemesterId(e.target.value);
-                setSectionId("");
-              }}
-              required
-            >
-              <option value="">Select semester</option>
-              {filteredSemesters.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.academicYear})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="section">Section</label>
-            <select
-              id="section"
-              value={sectionId}
-              onChange={(e) => setSectionId(e.target.value)}
-              required
-            >
-              <option value="">Select section</option>
-              {filteredSections.map((sec) => (
-                <option key={sec.id} value={sec.id}>
-                  {sec.code ?? sec.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="rollNumber">Roll Number</label>
-            <input
-              id="rollNumber"
-              type="text"
-              value={rollNumber}
-              onChange={(e) => setRollNumber(e.target.value)}
-              placeholder="e.g. 24CS101"
-              required
-            />
-          </div>
-
-          <div className="row">
-            <button type="submit" className="btn">
-              Submit Student Registration
-            </button>
-            <Link className="btn btn--secondary" href="/profile/whatsapp">
-              Link WhatsApp Number
+            <Link className="btn sc-btn-primary" href="/">
+              Go to Home Dashboard
             </Link>
           </div>
-        </form>
-      </section>
+        </section>
+      )}
 
-      <section className="card stack">
-        <h2 className="card__title">Teacher Access Request</h2>
-        <form className="form" onSubmit={handleTeacherRequest}>
-          <div className="field">
-            <label htmlFor="teacherBranch">Branch</label>
-            <select
-              id="teacherBranch"
-              value={teacherBranchId}
-              onChange={(e) => setTeacherBranchId(e.target.value)}
-              required
-            >
-              <option value="">Select branch</option>
-              {(catalog?.branches ?? []).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
+      {!hasCompletedSetup && (
+        <section className="card stack sc-wizard-card sc-enter">
+          <div className="stack" style={{ gap: "0.4rem" }}>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <span className="muted" style={{ fontSize: "0.82rem", fontWeight: 600 }}>
+                Step {step + 1} of {totalSteps}
+              </span>
+              <span className="muted" style={{ fontSize: "0.82rem" }}>
+                {progressPct}%
+              </span>
+            </div>
+            <div className="sc-progress-track" role="progressbar" aria-valuenow={progressPct}>
+              <div className="sc-progress-fill" style={{ width: `${progressPct}%` }} />
+            </div>
           </div>
-          <div>
-            <button type="submit" className="btn btn--secondary">
-              Request Teacher Access
-            </button>
-          </div>
-        </form>
 
-        {(teacherStatus?.approvals ?? []).length > 0 ? (
-          <div className="stack">
-            <strong>Request Status</strong>
-            {(teacherStatus?.approvals ?? []).map((a) => (
-              <div className="row" key={a.id}>
-                <span>{a.branchName}</span>
-                <span
-                  className={`badge ${
-                    a.status === "approved"
-                      ? "badge--ok"
-                      : a.status === "rejected"
-                        ? "badge--rejected"
-                        : "badge--pending"
-                  }`}
-                >
-                  {a.status}
-                </span>
+          <form className="stack sc-step-enter" key={step} onSubmit={handleFinish}>
+            {step === 0 && (
+              <div className="stack">
+                <h1 className="card__title" style={{ margin: 0 }}>
+                  How will you use SmartCampus AI?
+                </h1>
+                <p className="muted" style={{ margin: 0 }}>
+                  Choose your role so we can tailor your timetable, notes, and approvals.
+                </p>
+                <div className="grid-2">
+                  <button
+                    type="button"
+                    className={`sc-choice-card ${roleChoice === "student" ? "is-selected" : ""}`}
+                    onClick={() => setRoleChoice("student")}
+                  >
+                    <strong>Student</strong>
+                    <span className="muted" style={{ fontSize: "0.84rem" }}>
+                      View live timetable, notes library, exams, and assignment deadlines.
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`sc-choice-card ${roleChoice === "teacher" ? "is-selected" : ""}`}
+                    onClick={() => setRoleChoice("teacher")}
+                  >
+                    <strong>Teacher / Faculty</strong>
+                    <span className="muted" style={{ fontSize: "0.84rem" }}>
+                      Upload course notes, publish events, and verify student enrollments.
+                    </span>
+                  </button>
+                </div>
               </div>
-            ))}
-          </div>
-        ) : null}
+            )}
 
-        {(teacherStatus?.assignments ?? []).length > 0 ? (
-          <div className="stack">
-            <strong>Assigned Semesters &amp; Subjects</strong>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Semester</th>
-                  <th>Subject</th>
-                  <th>Section</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(teacherStatus?.assignments ?? []).map((asgn) => (
-                  <tr key={asgn.id}>
-                    <td>{asgn.semesterName}</td>
-                    <td>
-                      {asgn.subjectCode} — {asgn.subjectName}
-                    </td>
-                    <td>{asgn.sectionName}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-      </section>
+            {step === 1 && (
+              <div className="stack">
+                <h1 className="card__title" style={{ margin: 0 }}>
+                  Which college are you in?
+                </h1>
+                <p className="muted" style={{ margin: 0 }}>
+                  Select your college to load its academic branches and semesters.
+                </p>
+                <select
+                  className="select sc-input"
+                  value={collegeId}
+                  onChange={(e) => handleCollegeChange(e.target.value)}
+                >
+                  <option value="">Select college…</option>
+                  {(catalog?.colleges ?? []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {step === 2 && (
+              <div className="stack">
+                <h1 className="card__title" style={{ margin: 0 }}>
+                  Select your department / branch
+                </h1>
+                <p className="muted" style={{ margin: 0 }}>
+                  This scopes your class timetable, notes, and announcements.
+                </p>
+                <select
+                  className="select sc-input"
+                  value={branchId}
+                  onChange={(e) => {
+                    setBranchId(e.target.value);
+                    setSemesterId("");
+                    setSectionId("");
+                  }}
+                >
+                  <option value="">Select branch…</option>
+                  {filteredBranches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {roleChoice === "student" && step === 3 && (
+              <div className="stack">
+                <h1 className="card__title" style={{ margin: 0 }}>
+                  Which semester and section?
+                </h1>
+                <p className="muted" style={{ margin: 0 }}>
+                  Pick your current semester and section for live class tracking.
+                </p>
+                <label className="sc-field">
+                  <span className="sc-field__label">Semester</span>
+                  <select
+                    className="select sc-input"
+                    value={semesterId}
+                    onChange={(e) => {
+                      setSemesterId(e.target.value);
+                      setSectionId("");
+                    }}
+                  >
+                    <option value="">Select semester…</option>
+                    {filteredSemesters.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.academicYear})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="sc-field">
+                  <span className="sc-field__label">Section</span>
+                  <select
+                    className="select sc-input"
+                    value={sectionId}
+                    onChange={(e) => setSectionId(e.target.value)}
+                  >
+                    <option value="">Select section…</option>
+                    {filteredSections.map((sec) => (
+                      <option key={sec.id} value={sec.id}>
+                        {sec.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+
+            {roleChoice === "student" && step === 4 && (
+              <div className="stack">
+                <h1 className="card__title" style={{ margin: 0 }}>
+                  What is your roll number?
+                </h1>
+                <p className="muted" style={{ margin: 0 }}>
+                  Your teacher will verify your roll number to activate full class access.
+                </p>
+                <input
+                  className="input sc-input"
+                  placeholder="e.g. 22CS045"
+                  value={rollNumber}
+                  onChange={(e) => setRollNumber(e.target.value)}
+                />
+              </div>
+            )}
+
+            {roleChoice === "teacher" && step === 3 && (
+              <div className="stack">
+                <h1 className="card__title" style={{ margin: 0 }}>
+                  Request faculty branch access
+                </h1>
+                <p className="muted" style={{ margin: 0 }}>
+                  We&apos;ll send your request to the Head of Department for your selected branch.
+                </p>
+                <div className="list-item">
+                  <strong>Selected Branch:</strong>{" "}
+                  <span>
+                    {filteredBranches.find((b) => b.id === branchId)?.name ?? "Not selected"}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {error && <div className="sc-alert sc-alert--error">{error}</div>}
+            {message && <div className="sc-alert sc-alert--success">{message}</div>}
+
+            <div
+              className="row"
+              style={{ justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}
+            >
+              <div className="row">
+                {step > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn--secondary"
+                    onClick={() => {
+                      setError(null);
+                      setStep((prev) => Math.max(0, prev - 1));
+                    }}
+                  >
+                    Back
+                  </button>
+                )}
+                <button type="button" className="btn btn--secondary" onClick={handleSkipStep}>
+                  Skip
+                </button>
+              </div>
+
+              <div className="row">
+                <button type="button" className="sc-text-btn" onClick={handleSetupLater}>
+                  Setup later
+                </button>
+                {step + 1 < totalSteps ? (
+                  <button type="button" className="btn sc-btn-primary" onClick={handleNextStep}>
+                    Continue
+                  </button>
+                ) : (
+                  <button type="submit" className="btn sc-btn-primary" disabled={submitting}>
+                    {submitting ? <span className="sc-btn-spinner" aria-hidden="true" /> : null}
+                    {submitting ? "Submitting…" : "Finish Setup"}
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
     </div>
   );
 }

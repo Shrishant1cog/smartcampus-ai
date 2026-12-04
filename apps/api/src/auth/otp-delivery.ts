@@ -42,7 +42,7 @@ export class WhatsAppCloudOtpDeliveryAdapter implements OtpDeliveryAdapter {
   constructor(config: WhatsAppCloudOtpConfig) {
     this.accessToken = config.accessToken;
     this.phoneNumberId = config.phoneNumberId;
-    this.apiVersion = config.apiVersion ?? "v21.0";
+    this.apiVersion = config.apiVersion ?? "v26.0";
   }
 
   async sendOtp(params: SendOtpParams): Promise<void> {
@@ -76,5 +76,39 @@ export class WhatsAppCloudOtpDeliveryAdapter implements OtpDeliveryAdapter {
 export class UnconfiguredOtpDeliveryAdapter implements OtpDeliveryAdapter {
   async sendOtp(): Promise<void> {
     throw new OtpDeliveryError("not_configured", "OTP delivery provider is not configured");
+  }
+}
+
+export class WhatsAppTransportOtpDeliveryAdapter implements OtpDeliveryAdapter {
+  private readonly primary: {
+    sendText(toE164: string, body: string): Promise<{ delivered: boolean }>;
+  };
+  private readonly fallback?: OtpDeliveryAdapter;
+
+  constructor(
+    primary: { sendText(toE164: string, body: string): Promise<{ delivered: boolean }> },
+    fallback?: OtpDeliveryAdapter,
+  ) {
+    this.primary = primary;
+    this.fallback = fallback;
+  }
+
+  async sendOtp(params: SendOtpParams): Promise<void> {
+    if (params.channel !== "whatsapp") {
+      throw new OtpDeliveryError("not_configured", "SMS delivery provider is not configured");
+    }
+    const body = `Your SmartCampus verification code is ${params.otp}. It expires in ${params.expiresInMinutes} minutes.`;
+    const res = await this.primary.sendText(params.phoneE164, body);
+    if (res.delivered) {
+      return;
+    }
+    if (this.fallback) {
+      await this.fallback.sendOtp(params);
+      return;
+    }
+    throw new OtpDeliveryError(
+      "not_configured",
+      "WhatsApp QR session is not connected yet. Ask an administrator to connect WhatsApp in Admin -> WhatsApp Bot.",
+    );
   }
 }

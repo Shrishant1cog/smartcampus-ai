@@ -181,7 +181,9 @@ export interface AdminUserSummary {
   readonly photoUrl: string | null;
   readonly role: UserRole;
   readonly accountStatus: AccountStatus;
+  readonly emailVerified?: boolean;
   readonly hodBranchIds: readonly string[];
+  readonly teacherBranchIds?: readonly string[];
   readonly whatsappPhoneE164: string | null;
 }
 
@@ -245,4 +247,133 @@ export interface WhatsAppUnlinkResponse {
 
 export interface VerificationDecisionRequest {
   readonly reason?: string;
+}
+
+export interface PasswordRegisterRequest {
+  readonly name: string;
+  readonly email: string;
+  readonly password: string;
+}
+
+export interface PasswordLoginRequest {
+  readonly email: string;
+  readonly password: string;
+}
+
+export interface PasswordAuthPayload {
+  readonly user: AuthenticatedUser;
+  readonly needsOnboarding: boolean;
+}
+
+export interface ForgotPasswordRequest {
+  readonly email: string;
+}
+
+export interface ForgotPasswordPayload {
+  readonly sent: true;
+  readonly message: string;
+}
+
+export interface ResetPasswordRequest {
+  readonly token: string;
+  readonly newPassword: string;
+}
+
+export interface ResetPasswordPayload {
+  readonly reset: true;
+  readonly message: string;
+}
+
+export interface AppPerformanceMetric {
+  readonly app: "web" | "api" | "ai";
+  readonly label: string;
+  readonly status: "healthy" | "degraded" | "offline";
+  readonly latencyMs: number | null;
+  readonly requests: number;
+  readonly errors: number;
+  readonly successRatePct: number;
+}
+
+export interface UserPerformanceSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+  readonly role: UserRole;
+  readonly accountStatus: AccountStatus;
+  readonly emailVerified: boolean;
+  readonly sessionsCount: number;
+  readonly uploadsCount: number;
+  readonly eventsCount: number;
+  readonly aiRequestsCount: number;
+  readonly errorCount: number;
+  readonly lastActiveAt: string | null;
+}
+
+export interface UserErrorRecord {
+  readonly id: string;
+  readonly source: "audit" | "ai";
+  readonly userId: string | null;
+  readonly userName: string;
+  readonly userEmail: string;
+  readonly userRole: string;
+  readonly category: string;
+  readonly detail: string;
+  readonly createdAt: string;
+}
+
+export interface AdminTelemetryPayload {
+  readonly apps: readonly AppPerformanceMetric[];
+  readonly roleCounts: Record<UserRole, number>;
+  readonly statusCounts: Record<AccountStatus, number>;
+  readonly pendingApprovals: {
+    readonly teachers: number;
+    readonly students: number;
+  };
+  readonly aiSummary: {
+    readonly totalRequests: number;
+    readonly successRatePct: number;
+    readonly fallbackCount: number;
+    readonly rateLimitCount: number;
+    readonly avgLatencyMs: number;
+  };
+  readonly userPerformance: readonly UserPerformanceSummary[];
+  readonly recentErrorsByUser: readonly UserErrorRecord[];
+}
+
+export type WhatsAppConnectionState =
+  "disconnected" | "connecting" | "qr_ready" | "connected" | "reconnecting" | "logged_out";
+
+export interface WhatsAppAllowedGroupDto {
+  readonly id: string;
+  readonly groupJid: string;
+  readonly name: string;
+  readonly isEnabled: boolean;
+  readonly createdAt: string;
+}
+
+export interface WhatsAppMessageLogDto {
+  readonly id: string;
+  readonly messageId: string | null;
+  readonly direction: string;
+  readonly chatType: string;
+  readonly senderMasked: string;
+  readonly action: string;
+  readonly status: string;
+  readonly errorSummary: string | null;
+  readonly createdAt: string;
+}
+
+export interface AdminWhatsAppStatusPayload {
+  readonly transport: "baileys";
+  readonly status: WhatsAppConnectionState;
+  readonly connectedPhone: string | null;
+  readonly qrDataUrl: string | null;
+  readonly qrExpiresAt: string | null;
+  readonly reconnectAttempts: number;
+  readonly lastConnectedAt: string | null;
+  readonly lastDisconnectedAt: string | null;
+  readonly lastError: string | null;
+  readonly groupsEnabled: boolean;
+  readonly allowedGroups: readonly WhatsAppAllowedGroupDto[];
+  readonly recentLogs: readonly WhatsAppMessageLogDto[];
 }

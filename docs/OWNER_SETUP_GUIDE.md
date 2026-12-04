@@ -50,17 +50,15 @@ This beginner-friendly guide explains every external account, credential, and co
 
 ---
 
-## B. Gemini API Configuration (`services/ai`)
+## B. Multi-Provider AI Configuration (Groq Recommended, Gemini Optional)
 
-- **What to create:** A Gemini API key for document understanding.
-- **Dashboard:** [Google AI Studio](https://aistudio.google.com/apikey) (Docs: [Gemini API Docs](https://ai.google.dev/gemini-api/docs)).
-- **What to copy & where it belongs:**
-  - `AI_PROVIDER=gemini`
-  - `AI_MODEL=gemini-2.5-flash`
-  - `AI_API_KEY=<your-gemini-api-key>`
-  - Set these in the `services/ai` environment (and `AI_API_KEY` in `apps/api` production env check).
-- **Payment / Verification:** Free tier available for testing; enable billing in Google Cloud for higher rate limits in production.
-- **How to test:** Start `services/ai`, upload a PDF in `/notes`, and confirm it classifies subject/module/category automatically.
+- **Recommended primary setup (via Admin Portal):**
+  1. Sign in as Admin and open **Admin → AI Providers (`/admin/settings/ai`)**.
+  2. Click **Add Provider**, select **Groq** (`https://api.groq.com/openai/v1`), paste your API key from [Groq Console](https://console.groq.com/keys), and click **Save Provider**.
+  3. Click **Test Connection** and **Fetch Models** to dynamically load available Groq models (e.g. `llama-3.3-70b-versatile`) and activate the provider.
+  4. Optionally add backup providers (**OpenRouter**, **Google Gemini**, **OpenAI**, **Anthropic Claude**, **Together AI**, **Mistral**, **DeepSeek**, **Ollama**, or **Custom OpenAI-compatible**) and configure per-task routing + fallbacks.
+- **Google Gemini (Optional):** Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) and add it in `/admin/settings/ai` (or set `AI_PROVIDER=gemini`, `AI_MODEL=gemini-2.5-flash`, `AI_API_KEY` as an optional bootstrap fallback).
+- **Security:** Generate a 32-byte master key (`openssl rand -hex 32`) and set `AI_CREDENTIALS_ENCRYPTION_KEY` in your API server environment so all stored provider keys are encrypted with AES-256-GCM.
 
 ---
 
@@ -157,9 +155,9 @@ This beginner-friendly guide explains every external account, credential, and co
 
 ## K. Initial Admin Account & College Academic Data
 
-- After running `prisma migrate deploy`, seed roles and color slots:
+- After running `prisma migrate deploy`, seed roles and color slots (`npm run db:seed` automatically loads missing variables from the root `.env` while preserving any `DATABASE_URL` already set in your shell):
   ```powershell
-  npm run db:seed --workspace @smartcampus/database
+  npm run db:seed
   ```
 - Sign in once via Google OAuth with your administrator email, then promote your user row to the `admin` role in PostgreSQL (or adapt `packages/database/src/seed-demo.ts` for your real university, college, branches, semesters, sections, and subjects).
 - Once signed in as Admin, use `/admin/users` to grant HOD branch access and manage academic structures.

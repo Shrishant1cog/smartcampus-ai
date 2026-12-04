@@ -166,7 +166,7 @@ export function toNotificationDto(row: {
 }
 
 export async function dispatchNotificationToUsers(
-  prisma: PrismaClient,
+  prisma: PrismaClient | Prisma.TransactionClient,
   pushAdapter: PushNotificationAdapter,
   input: {
     readonly userIds: readonly string[];
@@ -247,7 +247,7 @@ export async function dispatchNotificationToUsers(
 }
 
 export async function resolveTargetStudentIds(
-  prisma: PrismaClient,
+  prisma: PrismaClient | Prisma.TransactionClient,
   scope: {
     readonly branchId: string;
     readonly semesterId?: string | null;
@@ -272,74 +272,88 @@ export async function resolveTargetStudentIds(
   return enrollments.map((e) => e.studentId);
 }
 
+const REMINDER_ADVISORY_LOCK_KEY = 72839104;
+
 export async function generateDueEventReminders(
   prisma: PrismaClient,
   pushAdapter: PushNotificationAdapter,
   now = new Date(),
 ): Promise<number> {
-  const maxWindowEnd = new Date(now.getTime() + 72 * 60 * 60 * 1000);
-  const upcomingEvents = await prisma.event.findMany({
-    where: {
-      status: "published",
-      startsAt: { gt: now, lte: maxWindowEnd },
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-    },
-    select: {
-      id: true,
-      title: true,
-      startsAt: true,
-      branchId: true,
-      semesterId: true,
-      sectionId: true,
-    },
-  });
+  // Multi-instance guard: transaction-scoped advisory lock guarantees lock
+  // acquisition, execution, and automatic release occur on the exact same
+  // PostgreSQL session/connection.
+  return prisma.$transaction(async (tx) => {
+    const lockRows = await tx.$queryRaw<Array<{ locked: boolean }>>`
+      SELECT pg_try_advisory_xact_lock(${REMINDER_ADVISORY_LOCK_KEY}) AS locked
+    `;
+    if (!lockRows[0]?.locked) {
+      return 0;
+    }
 
-  let created = 0;
-  for (const event of upcomingEvents) {
-    const studentIds = await resolveTargetStudentIds(prisma, {
-      branchId: event.branchId,
-      semesterId: event.semesterId,
-      sectionId: event.sectionId,
-    });
-    if (studentIds.length === 0) continue;
-
-    const existing = await prisma.notification.findMany({
+    const maxWindowEnd = new Date(now.getTime() + 72 * 60 * 60 * 1000);
+    const upcomingEvents = await tx.event.findMany({
       where: {
-        eventId: event.id,
-        type: "event_reminder",
-        userId: { in: studentIds },
+        status: "published",
+        startsAt: { gt: now, lte: maxWindowEnd },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },
-      select: { userId: true },
-    });
-    const alreadyReminded = new Set(existing.map((n) => n.userId));
-
-    const prefs = await prisma.notificationPreference.findMany({
-      where: { userId: { in: studentIds } },
-      select: { userId: true, eventReminderHours: true },
-    });
-    const hoursByUser = new Map(prefs.map((p) => [p.userId, p.eventReminderHours]));
-
-    const dueUserIds = studentIds.filter((uid) => {
-      if (alreadyReminded.has(uid)) return false;
-      const hours = hoursByUser.get(uid) ?? 24;
-      const threshold = new Date(event.startsAt.getTime() - hours * 60 * 60 * 1000);
-      return now >= threshold;
+      select: {
+        id: true,
+        title: true,
+        startsAt: true,
+        branchId: true,
+        semesterId: true,
+        sectionId: true,
+      },
     });
 
-    if (dueUserIds.length > 0) {
-      created += await dispatchNotificationToUsers(prisma, pushAdapter, {
-        userIds: dueUserIds,
-        type: "event_reminder",
-        title: `Reminder: ${event.title}`,
-        body: `Starts at ${event.startsAt.toISOString()}`,
+    let created = 0;
+    for (const event of upcomingEvents) {
+      const studentIds = await resolveTargetStudentIds(tx, {
         branchId: event.branchId,
         semesterId: event.semesterId,
         sectionId: event.sectionId,
-        eventId: event.id,
       });
+      if (studentIds.length === 0) continue;
+
+      const existing = await tx.notification.findMany({
+        where: {
+          eventId: event.id,
+          type: "event_reminder",
+          userId: { in: studentIds },
+        },
+        select: { userId: true },
+      });
+      const alreadyReminded = new Set(existing.map((n) => n.userId));
+
+      const prefs = await tx.notificationPreference.findMany({
+        where: { userId: { in: studentIds } },
+        select: { userId: true, eventReminderHours: true },
+      });
+      const hoursByUser = new Map(prefs.map((p) => [p.userId, p.eventReminderHours]));
+
+      const dueUserIds = studentIds.filter((uid) => {
+        if (alreadyReminded.has(uid)) return false;
+        const hours = hoursByUser.get(uid) ?? 24;
+        const threshold = new Date(event.startsAt.getTime() - hours * 60 * 60 * 1000);
+        return now >= threshold;
+      });
+
+      if (dueUserIds.length > 0) {
+        created += await dispatchNotificationToUsers(tx, pushAdapter, {
+          userIds: dueUserIds,
+          type: "event_reminder",
+          title: `Reminder: ${event.title}`,
+          body: `Starts at ${event.startsAt.toISOString()}`,
+          branchId: event.branchId,
+          semesterId: event.semesterId,
+          sectionId: event.sectionId,
+          eventId: event.id,
+        });
+      }
     }
-  }
-  return created;
+    return created;
+  });
 }
 
 export interface ReminderSchedulerHandle {

@@ -1,4 +1,7 @@
+import { loadDatabaseEnv } from "../src/env.js";
 import { createDatabase, databaseUrlFor, listDatabases } from "./postgres-admin.js";
+
+loadDatabaseEnv();
 
 /**
  * Create the development database if it does not exist yet.

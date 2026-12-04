@@ -133,6 +133,10 @@ export function createOnboardingRouter(options: OnboardingRouterOptions): Router
         throw new NotFoundError("Selected university, college, or section was not found");
       }
 
+      if (college.universityId !== body.universityId) {
+        throw new BadRequestError("College does not belong to the selected university");
+      }
+
       if (section.branchId !== body.branchId || section.semesterId !== body.semesterId) {
         throw new BadRequestError("Section does not belong to the selected branch and semester");
       }
@@ -169,6 +173,15 @@ export function createOnboardingRouter(options: OnboardingRouterOptions): Router
             branchId: body.branchId,
             rollNumber: body.rollNumber,
           },
+        });
+
+        await tx.enrollment.updateMany({
+          where: {
+            studentId: userId,
+            status: "active",
+            sectionId: { not: body.sectionId },
+          },
+          data: { status: "withdrawn" },
         });
 
         const enrollment = await tx.enrollment.upsert({

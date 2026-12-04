@@ -1,6 +1,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { Logger } from "./logger.js";
 import { requestIdOf } from "./request-context.js";
+import { runtimeMetrics } from "./runtime-metrics.js";
 
 /**
  * Structured request logging.
@@ -32,6 +33,7 @@ export function requestLogger(options: RequestLoggerOptions): RequestHandler {
       }
 
       const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+      runtimeMetrics.recordRequest(res.statusCode, durationMs);
       const level = res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warn" : "info";
 
       options.logger[level]("request", {

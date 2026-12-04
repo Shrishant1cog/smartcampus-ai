@@ -105,6 +105,17 @@ const EVENT_FULL_SELECT = {
   },
 } as const;
 
+const IST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function asiaKolkataDateKey(isoTimestamp: string): string {
+  return IST_DATE_FORMATTER.format(new Date(isoTimestamp));
+}
+
 export function createEventsRouter(options: EventsRouterOptions): Router {
   const router = Router();
   const resolve = (userId: string) => resolvePrincipal(options.prisma, userId);
@@ -170,7 +181,7 @@ export function createEventsRouter(options: EventsRouterOptions): Router {
 
         const byDate: Record<string, EventDto[]> = {};
         for (const event of events) {
-          const dayKey = event.startsAt.slice(0, 10);
+          const dayKey = asiaKolkataDateKey(event.startsAt);
           const list = byDate[dayKey] ?? [];
           list.push(event);
           byDate[dayKey] = list;
@@ -234,11 +245,56 @@ export function createEventsRouter(options: EventsRouterOptions): Router {
           throw new BadRequestError("endsAt must be after startsAt");
         }
 
+        const branch = await options.prisma.branch.findUnique({
+          where: { id: body.branchId },
+          select: { id: true, collegeId: true },
+        });
+        if (!branch) {
+          throw new NotFoundError("Branch not found");
+        }
+
+        if (body.semesterId) {
+          const sem = await options.prisma.semester.findUnique({
+            where: { id: body.semesterId },
+            select: { branchId: true },
+          });
+          if (!sem || sem.branchId !== body.branchId) {
+            throw new BadRequestError("Semester does not belong to the selected branch");
+          }
+        }
+        if (body.subjectId) {
+          const sub = await options.prisma.subject.findUnique({
+            where: { id: body.subjectId },
+            select: { branchId: true },
+          });
+          if (!sub || sub.branchId !== body.branchId) {
+            throw new BadRequestError("Subject does not belong to the selected branch");
+          }
+        }
+        if (body.sectionId) {
+          const sec = await options.prisma.section.findUnique({
+            where: { id: body.sectionId },
+            select: { branchId: true },
+          });
+          if (!sec || sec.branchId !== body.branchId) {
+            throw new BadRequestError("Section does not belong to the selected branch");
+          }
+        }
+
         assertCanAccess(principal, "events.write", {
           branchId: body.branchId,
+          collegeId: branch.collegeId,
           subjectId: body.subjectId,
           sectionId: body.sectionId,
         });
+
+        if (principal.role === "teacher" && !body.sectionId && body.status === "published") {
+          throw new ApiError(
+            403,
+            "FORBIDDEN",
+            "Branch-wide teacher events require HOD or Admin approval",
+          );
+        }
 
         const requestedStatus =
           body.status ??
@@ -317,7 +373,10 @@ export function createEventsRouter(options: EventsRouterOptions): Router {
 
         const existing = await options.prisma.event.findUnique({
           where: { id: params.id },
-          select: EVENT_FULL_SELECT,
+          select: {
+            ...EVENT_FULL_SELECT,
+            branch: { select: { collegeId: true } },
+          },
         });
         if (!existing) {
           throw new NotFoundError("Event not found");
@@ -325,9 +384,24 @@ export function createEventsRouter(options: EventsRouterOptions): Router {
 
         assertCanAccess(principal, "events.write", {
           branchId: existing.branchId,
+          collegeId: existing.branch.collegeId,
           subjectId: existing.subjectId ?? undefined,
           sectionId: existing.sectionId ?? undefined,
+          ownerId: existing.createdById,
         });
+
+        const nextSectionId = body.sectionId === undefined ? existing.sectionId : body.sectionId;
+        if (
+          principal.role === "teacher" &&
+          body.status === "published" &&
+          (existing.status === "pending_approval" || !nextSectionId)
+        ) {
+          throw new ApiError(
+            403,
+            "FORBIDDEN",
+            "Teachers cannot self-approve or publish branch-wide events",
+          );
+        }
 
         const nextStartsAt = body.startsAt ? new Date(body.startsAt) : existing.startsAt;
         const nextEndsAt =

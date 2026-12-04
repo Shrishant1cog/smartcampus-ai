@@ -20,11 +20,13 @@ import {
   fetchLibraryResources,
   fetchOnboardingCatalog,
   fetchRelevantResources,
-  googleSignInUrl,
   toggleBookmarkResource,
   updateResourceMetadata,
   uploadAcademicFile,
 } from "../../lib/api";
+import { LoadingScreen } from "../../components/LoadingScreen";
+import { SignInButton } from "../../components/SignInButton";
+import { DEMO_NOTES } from "../../lib/demo-data";
 
 export default function NotesLibraryPage() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
@@ -175,17 +177,39 @@ export default function NotesLibraryPage() {
   }
 
   if (loading) {
-    return <p className="muted">Loading academic library...</p>;
+    return <LoadingScreen message="Loading academic library…" />;
   }
 
   if (!user) {
     return (
-      <section className="card">
-        <h1 className="card__title">Sign in required</h1>
-        <a className="btn" href={googleSignInUrl()}>
-          Sign in with Google
-        </a>
-      </section>
+      <div className="stack">
+        <section className="card sc-enter">
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h1 className="card__title" style={{ margin: 0 }}>
+                AI Notes Library <span className="badge badge--pending">Demo Preview</span>
+              </h1>
+              <p className="muted" style={{ margin: 0, fontSize: "0.86rem" }}>
+                Sign in to access your branch&apos;s notes and PDF viewer.
+              </p>
+            </div>
+            <SignInButton />
+          </div>
+        </section>
+        <section className="card stack sc-enter sc-enter--d1">
+          {DEMO_NOTES.map((n) => (
+            <div key={n.id} className="list-item">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <strong>{n.title}</strong>
+                <span className="badge badge--ok">{n.category}</span>
+              </div>
+              <div className="muted" style={{ fontSize: "0.84rem" }}>
+                {n.subject} — {n.summary}
+              </div>
+            </div>
+          ))}
+        </section>
+      </div>
     );
   }
 

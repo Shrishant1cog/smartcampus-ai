@@ -80,7 +80,7 @@ def test_analyze_pdf_initial_three_pages_and_adaptive_expansion(
             ),
         ]
     )
-    monkeypatch.setattr("app.main.get_ai_adapter", lambda: fake)
+    monkeypatch.setattr("app.main.get_ai_adapter", lambda *_args: fake)
 
     resp = client.post(
         "/analyze",
@@ -135,7 +135,7 @@ def test_analyze_docx_and_xlsx_extract_text(
             )
         ]
     )
-    monkeypatch.setattr("app.main.get_ai_adapter", lambda: fake)
+    monkeypatch.setattr("app.main.get_ai_adapter", lambda *_args: fake)
 
     resp = client.post(
         "/analyze",
@@ -228,7 +228,7 @@ def test_analyze_pdf_expands_pages_when_initial_confidence_is_low(
         ]
     )
     monkeypatch.setattr("app.analyzer.extract_document", fake_extract)
-    monkeypatch.setattr("app.main.get_ai_adapter", lambda: fake)
+    monkeypatch.setattr("app.main.get_ai_adapter", lambda *_args: fake)
 
     resp = client.post(
         "/analyze",
@@ -272,7 +272,7 @@ def test_analyze_pptx_and_image_inputs(client: TestClient, monkeypatch: pytest.M
             )
         ]
     )
-    monkeypatch.setattr("app.main.get_ai_adapter", lambda: fake)
+    monkeypatch.setattr("app.main.get_ai_adapter", lambda *_args: fake)
 
     ppt_resp = client.post(
         "/analyze",
@@ -306,7 +306,7 @@ def test_analyze_corrupted_pdf_returns_422(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = _FakeAiAdapter([])
-    monkeypatch.setattr("app.main.get_ai_adapter", lambda: fake)
+    monkeypatch.setattr("app.main.get_ai_adapter", lambda *_args: fake)
 
     resp = client.post(
         "/analyze",
@@ -320,3 +320,60 @@ def test_analyze_corrupted_pdf_returns_422(
     assert resp.status_code == 422
     assert resp.json()["detail"]["reason"] == "corrupted_file"
     assert get_ai_adapter() is not None
+
+
+def test_runtime_provider_selection() -> None:
+    from app.analyzer import (
+        AnthropicAiProviderAdapter,
+        GeminiAiProviderAdapter,
+        OpenAiCompatibleAiProviderAdapter,
+    )
+    from app.schemas import RuntimeProviderConfig
+
+    groq_adapter = get_ai_adapter(
+        RuntimeProviderConfig(
+            provider_type="groq",
+            api_key="gsk_test",
+            model_id="llama-3.3-70b-versatile",
+        )
+    )
+    assert isinstance(groq_adapter, OpenAiCompatibleAiProviderAdapter)
+
+    claude_adapter = get_ai_adapter(
+        RuntimeProviderConfig(
+            provider_type="anthropic",
+            api_key="sk-ant-test",
+            model_id="claude-3-5-sonnet-latest",
+        )
+    )
+    assert isinstance(claude_adapter, AnthropicAiProviderAdapter)
+
+    gemini_adapter = get_ai_adapter(
+        RuntimeProviderConfig(
+            provider_type="gemini",
+            api_key="gem-test",
+            model_id="gemini-2.5-flash",
+        )
+    )
+    assert isinstance(gemini_adapter, GeminiAiProviderAdapter)
+
+
+def test_zip_bomb_office_document_is_rejected(client: TestClient) -> None:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # 55 MB zero-filled payload expands beyond MAX_ZIP_UNCOMPRESSED_BYTES (50 MB)
+        zf.writestr("word/document.xml", b"0" * (55 * 1024 * 1024))
+
+    resp = client.post(
+        "/analyze",
+        json={
+            "filename": "bomb.docx",
+            "kind": "word_document",
+            "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "content_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+        },
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["reason"] == "unsafe_file"

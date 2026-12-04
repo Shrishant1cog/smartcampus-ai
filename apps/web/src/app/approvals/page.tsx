@@ -11,11 +11,12 @@ import {
   fetchCurrentUser,
   fetchPendingStudentVerifications,
   fetchPendingTeacherApprovals,
-  googleSignInUrl,
   rejectStudentEnrollment,
   rejectTeacherRequest,
   verifyStudentEnrollment,
 } from "../../lib/api";
+import { SignInButton } from "../../components/SignInButton";
+import { LoadingScreen } from "../../components/LoadingScreen";
 
 export default function ApprovalsPage() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
@@ -92,16 +93,14 @@ export default function ApprovalsPage() {
   }
 
   if (loading) {
-    return <p className="muted">Loading pending approvals...</p>;
+    return <LoadingScreen message="Loading pending approvals…" />;
   }
 
   if (!user) {
     return (
       <section className="card">
         <h1 className="card__title">Sign in required</h1>
-        <a className="btn" href={googleSignInUrl()}>
-          Sign in with Google
-        </a>
+        <SignInButton />
       </section>
     );
   }

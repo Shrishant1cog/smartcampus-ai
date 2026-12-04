@@ -5,22 +5,34 @@ import {
   success,
   type AuthenticatedUser,
   type AuthMePayload,
+  type ForgotPasswordPayload,
   type LogoutPayload,
   type MobileAuthSessionPayload,
+  type PasswordAuthPayload,
+  type ResetPasswordPayload,
   type UserRole,
   type WhatsAppAccountSummary,
 } from "@smartcampus/contracts";
 import {
   consumeOAuthTransaction,
+  consumePasswordResetTokenAndSetPassword,
   createOAuthTransaction,
+  createPasswordResetToken,
   createSessionRecord,
   generateOpaqueToken,
+  loginWithPassword,
+  PasswordAuthError,
+  registerWithPassword,
   resolvePrincipal,
   revokeAllUserSessions,
   revokeSessionById,
   type PrismaClient,
 } from "@smartcampus/database";
 import { requireCsrfForCookieAuth } from "../auth/csrf.js";
+import {
+  ConsoleFallbackEmailDeliveryAdapter,
+  type EmailDeliveryAdapter,
+} from "../auth/email-delivery.js";
 import {
   generatePkcePair,
   OAuthProviderError,
@@ -37,6 +49,7 @@ const OAUTH_STATE_COOKIE_NAME = "smartcampus_oauth_state";
 export interface AuthRouterOptions {
   readonly prisma: PrismaClient;
   readonly oauthAdapter: OAuthProviderAdapter;
+  readonly emailDeliveryAdapter?: EmailDeliveryAdapter;
   readonly googleRedirectUri: string;
   readonly webOrigin: string;
   readonly sessionCookieName: string;
@@ -54,6 +67,7 @@ const startQuerySchema = z.object({
 const callbackQuerySchema = z.object({
   code: z.string().min(1),
   state: z.string().min(1),
+  format: z.enum(["redirect", "json"]).optional(),
 });
 
 const mobileAuthBodySchema = z.union([
@@ -72,6 +86,26 @@ const logoutBodySchema = z
     all: z.boolean().optional(),
   })
   .optional();
+
+const passwordRegisterBodySchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(255),
+  password: z.string().min(8).max(128),
+});
+
+const passwordLoginBodySchema = z.object({
+  email: z.string().trim().email().max(255),
+  password: z.string().min(1).max(128),
+});
+
+const forgotPasswordBodySchema = z.object({
+  email: z.string().trim().email().max(255),
+});
+
+const resetPasswordBodySchema = z.object({
+  token: z.string().trim().min(16).max(256),
+  newPassword: z.string().min(8).max(128),
+});
 
 function toCookieString(
   name: string,
@@ -271,8 +305,20 @@ export function createAuthRouter(options: AuthRouterOptions): Router {
   const router = Router();
   const nowFn = options.now ?? (() => new Date());
 
+  router.use((_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+
   router.get("/auth/google/start", validate({ query: startQuerySchema }), async (req, res) => {
     const { query } = validated<{ query: z.infer<typeof startQuerySchema> }>(req);
+    if (query.surface === "web" && query.format !== "json") {
+      const redirectUrl = new URL(options.googleRedirectUri);
+      if (req.hostname && req.hostname.toLowerCase() !== redirectUrl.hostname.toLowerCase()) {
+        res.redirect(302, `${redirectUrl.origin}/auth/google/start?surface=web`);
+        return;
+      }
+    }
     const now = nowFn();
     const state = generateOpaqueToken();
     const nonce = generateOpaqueToken();
@@ -295,12 +341,14 @@ export function createAuthRouter(options: AuthRouterOptions): Router {
     });
 
     if (query.surface === "web") {
+      const cookieOpts = {
+        maxAgeSeconds: options.oauthTransactionTtlMinutes * 60,
+        isProduction: options.isProduction,
+      };
+      res.append("Set-Cookie", toCookieString(OAUTH_STATE_COOKIE_NAME, state, cookieOpts));
       res.append(
         "Set-Cookie",
-        toCookieString(OAUTH_STATE_COOKIE_NAME, state, {
-          maxAgeSeconds: options.oauthTransactionTtlMinutes * 60,
-          isProduction: options.isProduction,
-        }),
+        toCookieString(`${OAUTH_STATE_COOKIE_NAME}_${state.slice(0, 12)}`, state, cookieOpts),
       );
     }
 
@@ -327,8 +375,27 @@ export function createAuthRouter(options: AuthRouterOptions): Router {
       if (tx.surface === "web") {
         const cookieHeader = req.headers.cookie;
         const cookies = typeof cookieHeader === "string" ? parseCookie(cookieHeader) : {};
+        const perTxCookieName = `${OAUTH_STATE_COOKIE_NAME}_${query.state.slice(0, 12)}`;
         res.append("Set-Cookie", clearCookieString(OAUTH_STATE_COOKIE_NAME, options.isProduction));
-        if (cookies[OAUTH_STATE_COOKIE_NAME] !== query.state) {
+        res.append("Set-Cookie", clearCookieString(perTxCookieName, options.isProduction));
+        if (
+          cookies[perTxCookieName] !== query.state &&
+          cookies[OAUTH_STATE_COOKIE_NAME] !== query.state
+        ) {
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              message: "oauth_state_mismatch_diag",
+              host: req.hostname,
+              hasCookieHeader: typeof cookieHeader === "string" && cookieHeader.length > 0,
+              cookieNames: Object.keys(cookies),
+              hasPerTxCookie: Object.prototype.hasOwnProperty.call(cookies, perTxCookieName),
+              hasLegacyCookie: Object.prototype.hasOwnProperty.call(
+                cookies,
+                OAUTH_STATE_COOKIE_NAME,
+              ),
+            }),
+          );
           throw new UnauthenticatedRequestError("OAuth state mismatch");
         }
       }
@@ -372,7 +439,16 @@ export function createAuthRouter(options: AuthRouterOptions): Router {
             isProduction: options.isProduction,
           }),
         );
-        res.status(200).json(success<AuthMePayload>({ user: result.user }));
+        if (query.format === "json") {
+          res.status(200).json(success<AuthMePayload>({ user: result.user }));
+          return;
+        }
+        const needsOnboarding =
+          result.user.role === "student" && result.user.branchIds.length === 0;
+        const targetUrl = needsOnboarding
+          ? `${options.webOrigin.replace(/\/$/, "")}/onboarding`
+          : options.webOrigin;
+        res.redirect(302, targetUrl);
         return;
       }
 
@@ -517,6 +593,179 @@ export function createAuthRouter(options: AuthRouterOptions): Router {
     };
     res.status(200).json(success(payload));
   });
+
+  const emailDelivery = options.emailDeliveryAdapter ?? new ConsoleFallbackEmailDeliveryAdapter();
+
+  function mapPasswordAuthError(err: unknown): never {
+    if (err instanceof PasswordAuthError) {
+      if (err.reason === "google_account_exists" || err.reason === "email_exists") {
+        throw new ApiError(409, "CONFLICT", err.message);
+      }
+      if (err.reason === "invalid_credentials") {
+        throw new UnauthenticatedRequestError(err.message);
+      }
+      if (err.reason === "account_disabled") {
+        throw new ApiError(403, "FORBIDDEN", err.message);
+      }
+      if (err.reason === "invalid_reset_token") {
+        throw new ApiError(400, "BAD_REQUEST", err.message);
+      }
+    }
+    throw err;
+  }
+
+  router.post(
+    "/auth/register",
+    validate({ body: passwordRegisterBodySchema }),
+    async (req, res) => {
+      const { body } = validated<{ body: z.infer<typeof passwordRegisterBodySchema> }>(req);
+      const now = nowFn();
+      const ua = clientUserAgent(req);
+      const ip = clientIp(req);
+
+      let result;
+      try {
+        result = await registerWithPassword(options.prisma, {
+          name: body.name,
+          email: body.email,
+          password: body.password,
+          sessionTtlHours: options.sessionTtlHours,
+          ...(ip === null ? {} : { ipAddress: ip }),
+          ...(ua === undefined ? {} : { userAgent: ua }),
+          now,
+        });
+      } catch (err) {
+        mapPasswordAuthError(err);
+      }
+
+      res.append(
+        "Set-Cookie",
+        toCookieString(options.sessionCookieName, result.token, {
+          maxAgeSeconds: options.sessionTtlHours * 3600,
+          isProduction: options.isProduction,
+        }),
+      );
+
+      const payload: PasswordAuthPayload = {
+        user: result.user,
+        needsOnboarding: result.needsOnboarding,
+      };
+      res.status(201).json(success(payload));
+    },
+  );
+
+  router.post("/auth/login", validate({ body: passwordLoginBodySchema }), async (req, res) => {
+    const { body } = validated<{ body: z.infer<typeof passwordLoginBodySchema> }>(req);
+    const now = nowFn();
+    const ua = clientUserAgent(req);
+    const ip = clientIp(req);
+
+    let result;
+    try {
+      result = await loginWithPassword(options.prisma, {
+        email: body.email,
+        password: body.password,
+        sessionTtlHours: options.sessionTtlHours,
+        ...(ip === null ? {} : { ipAddress: ip }),
+        ...(ua === undefined ? {} : { userAgent: ua }),
+        now,
+      });
+    } catch (err) {
+      mapPasswordAuthError(err);
+    }
+
+    res.append(
+      "Set-Cookie",
+      toCookieString(options.sessionCookieName, result.token, {
+        maxAgeSeconds: options.sessionTtlHours * 3600,
+        isProduction: options.isProduction,
+      }),
+    );
+
+    const payload: PasswordAuthPayload = {
+      user: result.user,
+      needsOnboarding: result.needsOnboarding,
+    };
+    res.status(200).json(success(payload));
+  });
+
+  router.post(
+    "/auth/forgot-password",
+    validate({ body: forgotPasswordBodySchema }),
+    async (req, res) => {
+      const { body } = validated<{ body: z.infer<typeof forgotPasswordBodySchema> }>(req);
+      const now = nowFn();
+      const ttlMinutes = 15;
+      const issued = await createPasswordResetToken(options.prisma, {
+        email: body.email,
+        ttlMinutes,
+        now,
+      });
+
+      if (issued !== null) {
+        const resetUrl = `${options.webOrigin.replace(/\/$/, "")}/reset-password?token=${encodeURIComponent(issued.rawToken)}`;
+        await emailDelivery.sendPasswordResetEmail({
+          to: issued.user.email,
+          name: issued.user.name,
+          resetUrl,
+          expiresInMinutes: ttlMinutes,
+        });
+        await options.prisma.auditLog.create({
+          data: {
+            actorId: issued.user.id,
+            action: "create",
+            entityType: "password_reset_token",
+            ipAddress: clientIp(req),
+            metadata: { ttlMinutes },
+          },
+        });
+      }
+
+      const payload: ForgotPasswordPayload = {
+        sent: true,
+        message:
+          "If an account exists for that email, a verification link to reset your password has been sent.",
+      };
+      res.status(200).json(success(payload));
+    },
+  );
+
+  router.post(
+    "/auth/reset-password",
+    validate({ body: resetPasswordBodySchema }),
+    async (req, res) => {
+      const { body } = validated<{ body: z.infer<typeof resetPasswordBodySchema> }>(req);
+      const now = nowFn();
+
+      let updated;
+      try {
+        updated = await consumePasswordResetTokenAndSetPassword(options.prisma, {
+          token: body.token,
+          newPassword: body.newPassword,
+          now,
+        });
+      } catch (err) {
+        mapPasswordAuthError(err);
+      }
+
+      await options.prisma.auditLog.create({
+        data: {
+          actorId: updated.userId,
+          action: "update",
+          entityType: "user_password",
+          entityId: updated.userId,
+          ipAddress: clientIp(req),
+          metadata: { method: "email_reset_token" },
+        },
+      });
+
+      const payload: ResetPasswordPayload = {
+        reset: true,
+        message: "Password updated successfully. You can now sign in with your new password.",
+      };
+      res.status(200).json(success(payload));
+    },
+  );
 
   return router;
 }

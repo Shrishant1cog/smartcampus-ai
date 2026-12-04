@@ -229,5 +229,17 @@ describeWithDatabase("Phase 5 academic file library (database)", () => {
       body: JSON.stringify({ moduleName: "Module 1 (Revised)", category: "module" }),
     });
     assert.equal(teacherPatch.status, 200);
+
+    // Same-origin/WEB_ORIGIN PDF iframe viewer is permitted via CSP frame-ancestors without X-Frame-Options: DENY
+    const contentRes = await fetch(`${baseUrl}/files/${v2Id}/content`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.equal(contentRes.status, 200);
+    assert.equal(contentRes.headers.get("x-frame-options"), null);
+    assert.ok(
+      contentRes.headers
+        .get("content-security-policy")
+        ?.includes("frame-ancestors 'self' http://localhost:3000"),
+    );
   });
 });

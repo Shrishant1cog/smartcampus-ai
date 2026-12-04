@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import { resolvePrincipal, type PrismaClient } from "@smartcampus/database";
 import { listVisibleEvents } from "./events.js";
+import type { AiRouterService } from "./ai-router.js";
 import type { IngestionPipelineService } from "./ingestion.js";
+import { listVisibleNotes } from "./notes.js";
 import {
   dispatchNotificationToUsers,
   NoopPushNotificationAdapter,
@@ -33,7 +35,7 @@ export class MetaWhatsAppOutboundAdapter implements WhatsAppOutboundAdapter {
   }) {
     this.accessToken = options.accessToken;
     this.phoneNumberId = options.phoneNumberId;
-    this.graphBaseUrl = options.graphBaseUrl ?? "https://graph.facebook.com/v21.0";
+    this.graphBaseUrl = options.graphBaseUrl ?? "https://graph.facebook.com/v26.0";
   }
 
   async sendText(toE164: string, body: string): Promise<{ delivered: boolean }> {
@@ -188,6 +190,7 @@ export function parseNaturalLanguageIntent(rawText: string): ParsedWhatsAppInten
 
 export interface IncomingWhatsAppMessage {
   readonly fromPhone: string;
+  readonly replyToJid?: string;
   readonly text?: string;
   readonly attachment?: {
     readonly bytes: Buffer;
@@ -210,7 +213,35 @@ export interface WhatsAppBotResult {
     | "ambiguous_student"
     | "student_not_found"
     | "semester_notified"
+    | "ai_answered"
     | "help";
+}
+
+interface ConversationTurn {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly atMs: number;
+}
+
+const conversationMemory = new Map<string, ConversationTurn[]>();
+const CONVERSATION_TTL_MS = 30 * 60_000;
+
+function recordConversationTurn(userId: string, role: "user" | "assistant", text: string): void {
+  const now = Date.now();
+  const prev = (conversationMemory.get(userId) ?? []).filter(
+    (t) => now - t.atMs < CONVERSATION_TTL_MS,
+  );
+  prev.push({ role, text: text.slice(0, 600), atMs: now });
+  conversationMemory.set(userId, prev.slice(-6));
+}
+
+function getConversationContext(userId: string): string {
+  const now = Date.now();
+  const turns = (conversationMemory.get(userId) ?? []).filter(
+    (t) => now - t.atMs < CONVERSATION_TTL_MS,
+  );
+  if (turns.length === 0) return "";
+  return turns.map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text}`).join("\n");
 }
 
 export function normalizeToE164(raw: string): string {
@@ -240,6 +271,7 @@ export async function handleIncomingWhatsAppMessage(
     readonly outbound?: WhatsAppOutboundAdapter;
     readonly pushAdapter?: PushNotificationAdapter;
     readonly ingestion?: IngestionPipelineService;
+    readonly aiRouter?: AiRouterService;
     readonly now?: () => Date;
   },
   incoming: IncomingWhatsAppMessage,
@@ -248,6 +280,7 @@ export async function handleIncomingWhatsAppMessage(
   const pushAdapter = deps.pushAdapter ?? new NoopPushNotificationAdapter();
   const now = (deps.now ?? (() => new Date()))();
   const phoneE164 = normalizeToE164(incoming.fromPhone);
+  const replyTarget = incoming.replyToJid ?? phoneE164;
 
   // Security rule: ownership comes ONLY from verified active WhatsAppAccount,
   // never from whatsapp_sessions.
@@ -264,7 +297,7 @@ export async function handleIncomingWhatsAppMessage(
   if (!account) {
     const replyText =
       "Your WhatsApp number is not linked to a verified SmartCampus AI account. Please sign in on the SmartCampus web or mobile app and verify your WhatsApp number via OTP.";
-    await outbound.sendText(phoneE164, replyText);
+    await outbound.sendText(replyTarget, replyText);
     return { handled: true, verified: false, replyText, action: "unverified_rejected" };
   }
 
@@ -274,7 +307,7 @@ export async function handleIncomingWhatsAppMessage(
   if (incoming.attachment) {
     if (!deps.ingestion) {
       const replyText = "File ingestion is temporarily unavailable.";
-      await outbound.sendText(phoneE164, replyText);
+      await outbound.sendText(replyTarget, replyText);
       return { handled: true, verified: true, replyText, action: "help" };
     }
     const result = await deps.ingestion.ingest(principal, {
@@ -290,7 +323,7 @@ export async function handleIncomingWhatsAppMessage(
           ? `Received "${incoming.attachment.filename}" for teacher review: ${result.message}`
           : `Rejected "${incoming.attachment.filename}": ${result.message}`;
 
-    await outbound.sendText(phoneE164, replyText);
+    await outbound.sendText(replyTarget, replyText);
     return { handled: true, verified: true, replyText, action: "file_ingested" };
   }
 
@@ -320,7 +353,7 @@ export async function handleIncomingWhatsAppMessage(
       );
     }
     const replyText = lines.join("\n");
-    await outbound.sendText(phoneE164, replyText);
+    await outbound.sendText(replyTarget, replyText);
     return { handled: true, verified: true, replyText, action: "timetable" };
   }
 
@@ -333,7 +366,7 @@ export async function handleIncomingWhatsAppMessage(
         : events
             .map((e) => `• ${e.title} (${e.type}) — ${e.startsAt.slice(0, 16).replace("T", " ")}`)
             .join("\n");
-    await outbound.sendText(phoneE164, replyText);
+    await outbound.sendText(replyTarget, replyText);
     return { handled: true, verified: true, replyText, action: "events" };
   }
 
@@ -461,12 +494,97 @@ export async function handleIncomingWhatsAppMessage(
       created.status === "published"
         ? `Published event "${created.title}" for ${intent.dateIso.slice(0, 10)}.`
         : `Created event "${created.title}" (pending HOD approval).`;
-    await outbound.sendText(phoneE164, replyText);
+    await outbound.sendText(replyTarget, replyText);
     return { handled: true, verified: true, replyText, action: "event_created" };
   }
 
+  // 7. Grounded AI Q&A using verified SmartCampus academic records & AI Router
+  if (deps.aiRouter && text.length > 0 && text.toLowerCase() !== "/help") {
+    try {
+      const [events, timetable, notes, files] = await Promise.all([
+        listVisibleEvents(prisma, principal, { limit: 6, now }),
+        listVisibleTimetable(prisma, principal),
+        listVisibleNotes(prisma, principal),
+        prisma.file.findMany({
+          where: {
+            status: "accepted",
+            ...(principal.branchIds.length > 0
+              ? { branchId: { in: [...principal.branchIds] } }
+              : {}),
+          },
+          orderBy: { createdAt: "desc" },
+          take: 6,
+          select: {
+            generatedName: true,
+            originalName: true,
+            category: true,
+            moduleName: true,
+          },
+        }),
+      ]);
+
+      const contextLines: string[] = [
+        `User Role: ${principal.role}`,
+        `Upcoming Events: ${
+          events.length > 0
+            ? events.map((e) => `${e.title} (${e.type}) on ${e.startsAt.slice(0, 16)}`).join("; ")
+            : "None"
+        }`,
+        `Subjects in Timetable: ${
+          timetable.length > 0
+            ? [...new Set(timetable.map((t) => `${t.subject.code} ${t.subject.name}`))].join(", ")
+            : "None"
+        }`,
+        `Recent Notes: ${
+          notes.length > 0
+            ? notes
+                .slice(0, 4)
+                .map((n) => n.title)
+                .join("; ")
+            : "None"
+        }`,
+        `Study Files: ${
+          files.length > 0
+            ? files
+                .map(
+                  (f) =>
+                    `${f.generatedName ?? f.originalName} (${f.category ?? "notes"}${f.moduleName ? `, ${f.moduleName}` : ""})`,
+                )
+                .join("; ")
+            : "None"
+        }`,
+      ];
+      const history = getConversationContext(principal.userId);
+      const userPrompt = [
+        "Verified SmartCampus Context:",
+        ...contextLines,
+        ...(history ? ["", "Recent Conversation:", history] : []),
+        "",
+        `Current Question: ${text}`,
+      ].join("\n");
+
+      const aiRes = await deps.aiRouter.executeTaskCompletion("whatsapp_nlu", {
+        systemPrompt:
+          "You are the SmartCampus AI WhatsApp assistant. Answer concisely using ONLY the verified SmartCampus context when answering college-specific questions (timetable, exams, events, notes, subjects). Never invent room numbers, exam dates, or other students' private data. Keep replies clear for WhatsApp.",
+        userPrompt,
+        maxTokens: 450,
+        temperature: 0.2,
+      });
+
+      const replyText = aiRes.text.trim();
+      if (replyText.length > 0) {
+        recordConversationTurn(principal.userId, "user", text);
+        recordConversationTurn(principal.userId, "assistant", replyText);
+        await outbound.sendText(replyTarget, replyText);
+        return { handled: true, verified: true, replyText, action: "ai_answered" };
+      }
+    } catch {
+      // Fall back safely to static help when no AI provider is configured or AI fails.
+    }
+  }
+
   const replyText =
-    "SmartCampus AI WhatsApp Bot: ask for your timetable or upcoming events, send a PDF/DOCX/image to upload notes, or (faculty) 'Tell <student> to <msg>', 'Inform semester <code> that <msg>', or 'Schedule hackathon <title> on YYYY-MM-DD'.";
-  await outbound.sendText(phoneE164, replyText);
+    "SmartCampus AI WhatsApp Bot: ask any academic question, ask for your timetable or upcoming events, send a PDF/DOCX/image to upload notes, or (faculty) 'Tell <student> to <msg>', 'Inform semester <code> that <msg>', or 'Schedule hackathon <title> on YYYY-MM-DD'.";
+  await outbound.sendText(replyTarget, replyText);
   return { handled: true, verified: true, replyText, action: "help" };
 }
